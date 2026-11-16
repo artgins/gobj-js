@@ -80,6 +80,10 @@ import {
     set_timeout
 } from "./c_timer.js";
 
+import {
+    build_command_response,
+} from "./command_parser.js";
+
 /***************************************************************
  *              Constants
  ***************************************************************/
@@ -302,8 +306,7 @@ function mt_destroy(gobj)
 function mt_stats(gobj, stats, kw, src)
 {
     if(gobj_current_state(gobj) !== "ST_SESSION") {
-        log_error(`Not in session`);
-        return null;
+        return refuse_out_of_session(gobj, "stats", stats);
     }
 
     if(!kw) {
@@ -360,8 +363,7 @@ function mt_stats(gobj, stats, kw, src)
 function mt_command(gobj, command, kw, src)
 {
     if(gobj_current_state(gobj) !== "ST_SESSION") {
-        log_error(`Not in session`);
-        return null;
+        return refuse_out_of_session(gobj, "command", command);
     }
 
     if(!kw) {
@@ -861,6 +863,32 @@ function send_static_iev(gobj, event, kw, src)
     );
 
     return send_iev(gobj, iev);
+}
+
+/***************************************************************
+ *  A command or stats asked while the link is down: answered at
+ *  once with a failure, as the C kernel does since 7.30.27.  A null
+ *  is "the answer will come", and none would: up to gobj-js 7.30.0
+ *  the caller got null after an ERROR and waited for ever.
+ *  A state, not a broken contract, so a WARNING.  The name only
+ *  (the line carries the parameters), masked: the first word can be
+ *  a secret.
+ ***************************************************************/
+function refuse_out_of_session(gobj, kind, line)
+{
+    const text = typeof line === "string" ? line : "";
+    const name = text.split(/[ \t\r\n]/, 1)[0];
+    const masked = mask_secrets_inline(name);
+    log_warning(`${gobj_short_name(gobj)}: Not in session, ${kind} not sent: ` +
+        `${masked !== null ? masked : name}`);
+
+    return build_command_response(
+        gobj,
+        -1,
+        `${gobj_yuno_role()}^${gobj_yuno_name()}: service '${gobj_name(gobj)}' not in session`,
+        0,
+        0
+    );
 }
 
 /***************************************************************

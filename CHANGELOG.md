@@ -9,6 +9,23 @@ about which SDK it was built against.
 
 ## Unreleased
 
+## 7.31.0 (2026-11-16)
+
+The number of SDK 7.31, and one change in `src/`:
+
+- **A command or stats asked while the link is down is answered at once
+  with a failure**, as the C transport does since 7.30.27.
+  `C_IEVENT_CLI`'s `mt_command` / `mt_stats` returned `null` outside
+  `ST_SESSION` after an ERROR, and `null` is what every caller reads as
+  "the answer will come": none came, and a view that waits for it waited
+  for ever. They now return `build_command_response(-1, "<role>^<name>:
+  service '<transport>' not in session")` and send nothing, so the
+  `if(ret)` guard every caller already has fires. It is one WARNING (a
+  state, not a broken contract), naming the command and never its
+  parameters, masked. A request already in flight when the socket drops
+  is still never answered: that one is the view's to handle.
+  Test: `tests/ievent_out_of_session.test.js`.
+
 - **Development tooling**: vite ^8.3.8, vitest and @vitest/coverage-v8 ^5.1.0, jsdom ^31.0.1;
   `serialize-javascript` (via the terser plugin) out of its low advisory. Nothing that is
   published changes: `dist/` builds the same runtime, 698/698 tests.
