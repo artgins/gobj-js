@@ -1,6 +1,6 @@
 {
   "name": "@yuneta/gobj-js",
-  "version": "7.31.0",
+  "version": "7.32.0",
   "description": "GObject + FSM runtime for JavaScript — event-driven components with typed attributes, pub/sub, and WebSocket inter-event client",
   "author": "ArtGins",
   "license": "MIT",
@@ -25,9 +25,9 @@
   },
   "devDependencies": {
     "@rollup/plugin-terser": "^1.0.2",
-    "@vitest/coverage-v8": "^5.1.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "jsdom": "^31.0.1",
-    "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

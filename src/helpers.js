@@ -184,6 +184,10 @@ function __deliver_log__(level, msg, hora)
     }
 }
 
+/*  The errors and the warnings also go to `remote_log_fn(text, level)`:
+ *  `text` is the line as the console prints it ("<time> ERROR: ..."), and
+ *  `level` is "error" or "warning" (7.32.0+), so that the other side can
+ *  log each line at its own level. null: back to the console only.  */
 function set_remote_log_functions(remote_log_fn)
 {
     if(remote_log_fn) {
@@ -352,7 +356,7 @@ function log_error(format, ...args)
             if(console_wants("error", msg)) {
                 _console.error("%c" + hora + " ERROR: " + String(msg), "color:red");
             }
-            call_remote_log_function(f_error, `${hora} ERROR: ${String(msg)}`);
+            call_remote_log_function(f_error, `${hora} ERROR: ${String(msg)}`, "error");
         }
     }
     emit_log_callback("error", msg, hora);
@@ -372,7 +376,7 @@ function log_warning(format, ...args)
             if(console_wants("warning", msg)) {
                 _console.warn("%c" + hora + " WARNING: " + String(msg), "color:yellow");
             }
-            call_remote_log_function(f_warning, `${hora} WARNING: ${String(msg)}`);
+            call_remote_log_function(f_warning, `${hora} WARNING: ${String(msg)}`, "warning");
         }
     }
     emit_log_callback("warning", msg, hora);

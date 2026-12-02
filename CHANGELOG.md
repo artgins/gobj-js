@@ -9,6 +9,25 @@ about which SDK it was built against.
 
 ## Unreleased
 
+## 7.32.0 (2026-12-02)
+
+The number of SDK 7.32, and one change in `src/`:
+
+- **The remote log function gets the level of each line.**
+  `set_remote_log_functions(fn)` now calls `fn(text, level)`, with `level`
+  `"error"` or `"warning"`. Up to 7.31.0 the function got the text only. So
+  the backend did not get the level of a line, and it logged each line as an
+  ERROR (*"Remote Error"*).
+  Send the level with the line, as `EV_REMOTE_LOG {msg, level}`. Then
+  `C_IEVENT_SRV` logs a `"warning"` as a WARNING (*"Remote Warning"*), from
+  the SDK release after 7.32.12. A function that takes only the text works
+  as before. Test: `tests/runtime_contracts.test.js`.
+
+- **Development tooling**: vite ^8.4.1, vitest and @vitest/coverage-v8
+  ^5.1.2. `terser` (through vite) is out of its moderate advisory
+  (GHSA-6jpm-p5cq-9q44). The tooling does not change what the runtime
+  does. 704/704 tests.
+
 ## 7.31.0 (2026-11-16)
 
 The number of SDK 7.31, and one change in `src/`:

@@ -860,7 +860,7 @@ trace_msg(format, ...args)       // cyan, prefixed "MSG"
 trace_json(json, msg)            // dir-dump a JSON object
 
 // Redirect error/warning output to a single remote handler
-set_remote_log_functions(remote_log_fn)   // fn(message) — single function
+set_remote_log_functions(remote_log_fn)   // fn(text, level), level "error" or "warning" (7.32.0)
 
 // Receive every log record (any level) in your own sink
 set_log_callback(fn)                      // fn(level, message)

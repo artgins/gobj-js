@@ -14,7 +14,8 @@
  *        - mt_writing / mt_child_* were looked up on the gobj, not the gclass
  *
  *      and, further down, the kw path writers and readers as in C, the jdb
- *      that says what it did not do, and log functions that never throw.
+ *      that says what it did not do, log functions that never throw, and
+ *      a remote log function that gets the level of each line.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -861,6 +862,34 @@ describe("the guard is the remote function's only", () => {
             set_remote_log_functions(null);
             spy.mockRestore();
             errspy.mockRestore();
+        }
+    });
+});
+
+describe("the remote function gets the level of the line", () => {
+    test("log_error gives 'error', log_warning gives 'warning'", async () => {
+        /*  Up to 7.31.0 it got the text only, so the other side logged
+         *  every warning of a browser as an error.  */
+        const { vi } = await import("vitest");
+        const errspy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const warnspy = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const { log_error, log_warning, set_remote_log_functions } = await import("../src/helpers.js");
+        const seen = [];
+        set_remote_log_functions((text, level) => {
+            seen.push({text, level});
+        });
+        try {
+            log_error("the error %s", "e1");
+            log_warning("the warning %s", "w1");
+            expect(seen.length).toBe(2);
+            expect(seen[0].level).toBe("error");
+            expect(seen[0].text).toMatch(/ ERROR: the error e1$/);
+            expect(seen[1].level).toBe("warning");
+            expect(seen[1].text).toMatch(/ WARNING: the warning w1$/);
+        } finally {
+            set_remote_log_functions(null);
+            errspy.mockRestore();
+            warnspy.mockRestore();
         }
     });
 });
