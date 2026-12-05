@@ -5138,7 +5138,15 @@ __own_event__           : 0x00000004,   // If gobj_send_event return -1 don't co
  ***************************************************************************/
 function gobj_find_event_type(event_name, event_flag, verbose)
 {
-    let lower = String(event_name).toLowerCase();
+    let name = String(event_name);
+    let lower = name.toLowerCase();
+    /*
+     *  A name of another length is not this one: discarded without
+     *  lowering it. Only when `lower` is ASCII, where every character of a
+     *  name that lowers to it lowers to ONE character (U+0130 lowers to
+     *  two, and none of them is ASCII).
+     */
+    let by_length = !/[^\x00-\x7f]/.test(lower);
     for(let gclass_name in _gclass_register) {
         let dl = _gclass_register[gclass_name].dl_events;
         for(let i=0; i<dl.length; i++) {
@@ -5146,7 +5154,17 @@ function gobj_find_event_type(event_name, event_flag, verbose)
             if(event_flag && !(event_type.event_flag & event_flag)) {
                 continue;
             }
-            if(event_type.event_name && event_type.event_name.toLowerCase() === lower) {
+            let declared = event_type.event_name;
+            if(!declared) {
+                continue;
+            }
+            if(declared === name) {
+                return event_type;
+            }
+            if(by_length && declared.length !== lower.length) {
+                continue;
+            }
+            if(declared.toLowerCase() === lower) {
                 return event_type;
             }
         }

@@ -9,6 +9,25 @@ about which SDK it was built against.
 
 ## Unreleased
 
+## 7.33.0 (2026-12-05)
+
+The number of SDK 7.33, and one change in `src/`:
+
+- **Performance: `gobj_find_event_type()` compares before it lowers.**
+  `C_IEVENT_CLI` asks it twice for every frame it receives, and it lowered
+  the name of every event of every gclass, each time, to compare it in any
+  case of letters. Now a declared name that is the name asked, as written,
+  is the answer with no lowering, and one of another length is not lowered
+  at all (only when the name asked is ASCII in lower case: a name with
+  U+0130 lowers to a longer one). The answer is the same: the first type of
+  the scan that matches, in any case of letters. Measured in Chromium with
+  800 event types in 40 gclasses (what an app as gui_agent registers): a
+  call that finds the last one goes from 16.1 us (14.0-19.1) to 4.3 us
+  (3.6-5.6), one that finds nothing from 20.2 us (15.9-26.1) to 5.0 us
+  (4.4-6.0); some 20 us less per frame received. It is still a scan of
+  every gclass. Test: `tests/find_event_type.test.js` (it pins the answers;
+  it passes on 7.32.0 too).
+
 ## 7.32.0 (2026-12-02)
 
 The number of SDK 7.32, and one change in `src/`:
