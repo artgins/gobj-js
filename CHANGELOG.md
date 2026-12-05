@@ -27,6 +27,7 @@ The number of SDK 7.33, and one change in `src/`:
   (4.4-6.0); some 20 us less per frame received. It is still a scan of
   every gclass. Test: `tests/find_event_type.test.js` (it pins the answers;
   it passes on 7.32.0 too).
+- Build: `@rollup/plugin-terser` 1.0.2 -> 1.1.0 (dev dependency).
 
 ## 7.32.0 (2026-12-02)
 
