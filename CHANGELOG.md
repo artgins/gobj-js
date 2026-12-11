@@ -27,8 +27,8 @@ The number of SDK 7.34, and four changes in `src/`:
   SDK 7.34.14 that case logged an ERROR in C and the task never started). A
   method that is not there, or that answers no number, stops the task with
   an ERROR (in C its job counts as done). Exports `register_c_task`,
-  `CONTINUE_TASK`, `STOP_TASK`. The first version was written in
-  yunetadeploy's SPA. Test: `tests/c_task.test.js` (27 cases).
+  `CONTINUE_TASK`, `STOP_TASK`. Test: `tests/c_task.test.js` (27
+  cases).
 - **New `gobj_local_method(gobj, lmethod, kw, src)`**, the twin of the C
   function. It calls a function of the `lmt` of the gclass of `gobj` by its
   whole name, in any case of letters. A method that is not there, or a gobj
