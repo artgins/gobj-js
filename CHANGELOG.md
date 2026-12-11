@@ -9,6 +9,44 @@ about which SDK it was built against.
 
 ## Unreleased
 
+## 7.34.0 (2026-12-11)
+
+The number of SDK 7.34, and four changes in `src/`:
+
+- **New built-in gclass `C_TASK`**, the twin of the C `C_TASK`. It runs a
+  list of jobs, one after the other. Each job has an action, a result and a
+  time limit. It has the same attributes, states, events, trace levels
+  (`messages`, `messages2`) and end (`EV_END_TASK {result, last_job,
+  input_data, output_data}`) as in C. The methods of a job are names of local
+  methods of `gobj_jobs`, as in C, and never functions, so `jobs` is data.
+  The attr `idx_job` (new in C too) is the job that runs: a method reads it
+  to find its job and the job's own keys. An `exec_timeout` of 0 is a job
+  with no time limit, as in C. The first job waits for `EV_ON_OPEN` only
+  when `gobj_results` says it is not connected. A `gobj_results` with no attr
+  `connected` in its chain of bottoms is always there (new in C too: up to
+  SDK 7.34.14 that case logged an ERROR in C and the task never started). A
+  method that is not there, or that answers no number, stops the task with
+  an ERROR (in C its job counts as done). Exports `register_c_task`,
+  `CONTINUE_TASK`, `STOP_TASK`. The first version was written in
+  yunetadeploy's SPA. Test: `tests/c_task.test.js` (27 cases).
+- **New `gobj_local_method(gobj, lmethod, kw, src)`**, the twin of the C
+  function. It calls a function of the `lmt` of the gclass of `gobj` by its
+  whole name, in any case of letters. A method that is not there, or a gobj
+  that is not there or is destroyed, is an ERROR, and the answer is `null`.
+- **New `gobj_has_bottom_attr(gobj, name)`**, the twin of the C function:
+  the attribute is in the gobj or down its chain of bottoms, the chain that
+  the attribute readers walk. It logs nothing.
+- **Each gobj gets its own copy of a default that is an object or an
+  array.** `set_default()` gave every gobj of a gclass the same literal of
+  its attrs table, so a write into the attribute of one gobj changed the
+  attribute of all of them. Now plain objects and arrays are copied at any
+  depth. A function or an instance of a class inside the default is the same
+  value in every copy. In gobj-ui this fixes `C_YUI_UPLOT` (`series`, `axes`,
+  `scales`, `data`) and the `tabulator_settings` and `map_settings` defaults.
+  gobj-ui's suite passes on it (2222/2222). Test:
+  `tests/local_method_and_defaults.test.js`.
+- Development tooling: vite ^8.4.2, jsdom ^31.2.0. 744/744 tests.
+
 ## 7.33.0 (2026-12-05)
 
 The number of SDK 7.33, and one change in `src/`:

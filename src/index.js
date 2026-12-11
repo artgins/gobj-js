@@ -5,6 +5,7 @@ export * from "./lib_treedb.js";
 export * from "./helpers.js";
 export * from "./c_yuno.js";
 export * from "./c_timer.js";
+export * from "./c_task.js";
 export * from "./c_ievent_cli.js";
 export * from "./command_parser.js";
 export * from "./stats_parser.js";

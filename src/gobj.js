@@ -957,6 +957,33 @@ function sdata_create(gobj, sdata_desc)
 }
 
 /***************************************************************************
+ *  The copy of a default given as an object or an array, one per gobj.
+ *  The attrs table holds ONE literal for the whole gclass: given as it is,
+ *  every gobj of the gclass held the same object, and a write into the
+ *  output_data of one task was in the output_data of all of them. C parses
+ *  the text of the default for each gobj. Plain objects and arrays are
+ *  copied, at any depth; anything else (a function, an instance of a
+ *  class, a DOM node) is the same value in every copy.
+ ***************************************************************************/
+function copy_default_value(value)
+{
+    if(Array.isArray(value)) {
+        return value.map(copy_default_value);
+    }
+    if(value !== null && typeof value === "object") {
+        const proto = Object.getPrototypeOf(value);
+        if(proto === Object.prototype || proto === null) {
+            let copy = {};
+            for(const [k, v] of Object.entries(value)) {
+                copy[k] = copy_default_value(v);
+            }
+            return copy;
+        }
+    }
+    return value;
+}
+
+/***************************************************************************
  *  Set array values to sdata, from json or binary
  ***************************************************************************/
 function set_default(gobj, sdata, it)
@@ -991,7 +1018,7 @@ function set_default(gobj, sdata, it)
                     log_error(`JSON parse error: ${error.message}`);
                 }
             } else {
-                jn_value = svalue;
+                jn_value = copy_default_value(svalue);
             }
             if(!is_array(jn_value)) {
                 jn_value = [];
@@ -1005,7 +1032,7 @@ function set_default(gobj, sdata, it)
                     log_error(`JSON parse error: ${error.message}`);
                 }
             } else {
-                jn_value = svalue;
+                jn_value = copy_default_value(svalue);
             }
             if(!is_object(jn_value)) {
                 jn_value = {};
@@ -1021,7 +1048,7 @@ function set_default(gobj, sdata, it)
                     log_error(`JSON parse error: ${error.message}`);
                 }
             } else {
-                jn_value = svalue;
+                jn_value = copy_default_value(svalue);
             }
             break;
         case data_type_t.DTP_POINTER:
@@ -4003,6 +4030,23 @@ function gobj_has_attr(gobj, name)
     return !!gclass_attr_desc(gobj.gclass, name, false);
 }
 
+/***************************************************************************
+ *  Has `gobj`, or a gobj of its chain of bottoms, the attribute `name`?
+ *  The chain the attribute readers walk (gobj_read_bool_attr() and the
+ *  rest): an attribute is read from the first gobj that declares it. As
+ *  gobj_has_bottom_attr() of C. Silent, as gobj_has_attr().
+ ***************************************************************************/
+function gobj_has_bottom_attr(gobj, name)
+{
+    while(gobj) {
+        if(gobj_has_attr(gobj, name)) {
+            return true;
+        }
+        gobj = gobj.bottom_gobj;
+    }
+    return false;
+}
+
 /************************************************************
  *
  ************************************************************/
@@ -4625,6 +4669,48 @@ function gobj_has_event(gobj, event, event_flag)
     }
 
     return true;
+}
+
+/***************************************************************************
+ *  Call the local method `lmethod` of the gclass of `gobj`: a function
+ *  of its `lmt` (the 5th argument of gclass_create(), an object
+ *  {name: function}), called as fn(gobj, lmethod, kw, src). Return what
+ *  the method returns. As gobj_local_method() of C: the name is the whole
+ *  name, in any case of letters (an exact key is looked up first). A gobj
+ *  that is not there or destroyed, or a method that is not there, is an
+ *  ERROR, and the answer is null.
+ ***************************************************************************/
+function gobj_local_method(gobj, lmethod, kw, src)
+{
+    if(!gobj || !(gobj instanceof GObj) || (gobj.obflag & obflag_t.obflag_destroyed)) {
+        log_error(`gobj_local_method(): gobj NULL or DESTROYED, lmethod ${lmethod}`);
+        return null;
+    }
+    if(empty_string(lmethod)) {
+        log_error(`${gobj_short_name(gobj)}: gobj_local_method(): lmethod EMPTY`);
+        return null;
+    }
+
+    const lmt = gobj.gclass.lmt;
+    let fn = null;
+    if(lmt && typeof lmt === "object") {
+        if(Object.prototype.hasOwnProperty.call(lmt, lmethod)) {
+            fn = lmt[lmethod];
+        } else {
+            const name = lmethod.toLowerCase();
+            for(const key of Object.keys(lmt)) {
+                if(key.toLowerCase() === name) {
+                    fn = lmt[key];
+                    break;
+                }
+            }
+        }
+    }
+    if(typeof fn !== "function") {
+        log_error(`${gobj_short_name(gobj)}: local method NOT FOUND: ${lmethod}`);
+        return null;
+    }
+    return fn(gobj, lmethod, kw, src);
 }
 
 /***************************************************************************
@@ -6467,6 +6553,7 @@ export {
     gobj_match_children_tree,
     gobj_search_path,
     gobj_has_attr,
+    gobj_has_bottom_attr,
     gobj_read_attr,
     gobj_read_attrs,
     gobj_write_attr,
@@ -6486,6 +6573,7 @@ export {
     gobj_has_event,
     gobj_find_event_type,
     gobj_has_output_event,
+    gobj_local_method,
     gobj_post_event,
     gobj_posted_events_size,
     gobj_deliver_posted_events,

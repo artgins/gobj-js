@@ -9,6 +9,7 @@ This package gives you:
 - **Typed attributes** — schema-declared properties (`SDATA`) with access flags, defaults, and optional persistence to `localStorage`.
 - **Pub/Sub event system** — components communicate exclusively through JSON events: direct sends, subscriptions, and publications. No direct method calls between components.
 - **Inter-event client** (`C_IEVENT_CLI`) — a built-in WebSocket proxy that lets browser components talk to C-based Yuneta backend services as if they were local GObjects.
+- **Tasks** (`C_TASK`) — a list of jobs that run one after the other, each with a time limit, the twin of the C `C_TASK`.
 
 Yuneta is a **function-oriented** framework: components (GClasses) are defined by wiring together plain functions and data tables — not class hierarchies — making the architecture portable across languages. The reference implementation is in [C](https://github.com/artgins/yunetas) (~12 000 LOC); this package mirrors the same API and patterns for browser and Node.js environments.
 
@@ -284,6 +285,15 @@ const attrs_table = [
 
 **Flags (`sdata_flag_t`):** `SDF_RD`, `SDF_WR`, `SDF_PERSIST`, `SDF_STATS`, `SDF_AUTHZ_R`, `SDF_AUTHZ_W`, `SDF_REQUIRED`, `SDF_VOLATIL`, `SDF_SECRET`
 
+**Each gobj gets its own copy of a default that is an object or an array**
+(7.34.0+). The attrs table holds one literal for the whole gclass. Up to
+7.33.0 every gobj of the gclass held that same object, so a write into the
+attribute of one gobj changed the attribute of all of them. Now plain
+objects and arrays are copied at any depth. A function or an instance of a
+class inside the default stays the same value in every copy. C parses the
+text of the default for each gobj, so a text default (`"{}"`) was always
+safe.
+
 **A value is read as the attribute's type, as in C** (`gobj_write_attr()`, the kw of `gobj_create()`, `gobj_write_attrs()`, the persistent attrs; 7.26.22+): a string for a boolean, integer, real, list or dict is read from its text by the C command parser's grammar (`command_parameter_from_json()`: `"yes"` is `true`, `"42"` is 42, `"007"` and `"12abc"` are refused), a number or a boolean as the exact type (`2.7` to an integer is refused). A refused value is not written: one `log_error` names the attr, its type, why and the value (masked, capped; a `SDF_SECRET` one never shown). A key of a kw whose value is `undefined` is an absent key; `gobj_write_attr()` of `undefined` to a typed attr is refused. The typed writers read the value as THEIR type by the same grammar (`gobj_write_integer_attr(g, "x", 2.5)` is refused, `gobj_write_bool_attr(g, "on", "yes")` is `true`), and `gobj_write_str_attr()` writes `null`/`undefined` as `""`, never the text `"null"`.
 
 **A refused write keeps the value the attribute had** (BREAKING in 7.26.22, kept
@@ -446,7 +456,15 @@ gclass_check_fsm(gclass)         // validate FSM (returns error count)
 gclass_add_event_type(gclass, event_name, flag)
 gclass_add_state(gclass, state_name)
 gclass_add_ev_action(gclass, state_name, event_name, action_fn, next_state)
+
+gobj_local_method(gobj, lmethod, kw, src)   // call a function of the gclass's lmt
 ```
+
+`lmt` is an object `{name: function}`. `gobj_local_method()` calls
+`lmt[lmethod](gobj, lmethod, kw, src)` and returns what the function
+returns. As in C, the name must be the whole name, in any case of letters.
+If the gobj is not there or is destroyed, or the method is not there, the
+function logs an ERROR and returns `null` (7.34.0+).
 
 ### GObject Lifecycle
 
@@ -544,6 +562,7 @@ gobj_write_attr(gobj, path, value, src)
 gobj_read_attrs (gobj, include_flag, src)                // → JSON object of matching attrs
 gobj_write_attrs(gobj, kw, include_flag, src)            // include_flag filters which are written
 gobj_has_attr(gobj, name)                                // → boolean
+gobj_has_bottom_attr(gobj, name)                         // → boolean: in the gobj or down its chain of bottoms
 
 // Typed reads — name only (no src)
 gobj_read_bool_attr   (gobj, name)
@@ -1057,6 +1076,76 @@ clearing the timer in the action is fine.
 
 Attributes: `subscriber`, `periodic`, `msec`
 
+### C_TASK
+
+Runs a list of jobs, one after the other (7.34.0+). It is the twin of the
+C `C_TASK` (`kernel/c/root-linux/src/c_task.c`): the same attributes,
+states, events, trace levels and end. Each job has an action and a result,
+and a time limit.
+
+```javascript
+import { register_c_task, CONTINUE_TASK, STOP_TASK } from "@yuneta/gobj-js";
+register_c_task();
+
+// The methods of the jobs are local methods of the owner's gclass (its lmt)
+const lmt = {
+    send_step: (gobj, lmethod, kw, task) => {
+        const jobs = gobj_read_attr(task, "jobs");
+        const job = jobs[gobj_read_integer_attr(task, "idx_job")];
+        gobj_send_event(worker, "EV_DO_STEP", {step: job.step}, gobj);
+        return CONTINUE_TASK;
+    },
+    step_done: (gobj, lmethod, kw, task) => {
+        return kw.result < 0 ? STOP_TASK : CONTINUE_TASK;
+    }
+};
+
+const task = gobj_create("update", "C_TASK", {
+    jobs: [
+        {exec_action: "send_step", exec_result: "step_done", step: "build", exec_timeout: 60000},
+        {exec_action: "send_step", exec_result: "step_done", step: "install", exec_timeout: 0}
+    ],
+    gobj_jobs:      gobj,       // the gobj whose lmt has the methods (or a service name)
+    gobj_results:   worker,     // the gobj that does the jobs (or a service name)
+    subscriber:     gobj        // hears EV_END_TASK
+}, gobj);
+gobj_start(task);
+```
+
+The rules:
+
+- A method is the NAME of a local method of `gobj_jobs`, never a function. So
+  `jobs` is data, as in C. The job's own keys (`step` above) are its data.
+- A method returns `CONTINUE_TASK` (0) or `STOP_TASK` (-1). An exception, a
+  method that is not there, or an answer that is not a number stops the task,
+  with an ERROR.
+- `exec_action` starts the job. `gobj_results` publishes `EV_ON_MESSAGE
+  {result, data}` with the result, and the task gives that kw to
+  `exec_result`.
+- `idx_job` is the job that runs, from 0. A method reads it to find its job.
+- `exec_timeout` is the time of the job in milliseconds. Without it, the job
+  takes the attr `timeout` (10000). With 0, the job has no time limit: it
+  waits for its result as long as it takes.
+- The task subscribes to everything that `gobj_results` publishes, so one
+  `gobj_results` serves one task: `EV_ON_OPEN` runs the current job again
+  with the time that is left, `EV_ON_CLOSE` waits, and `EV_STOPPED` destroys
+  a volatile task.
+- The first job runs at the start if `gobj_results` is connected: its attr
+  `connected` is true, read down the chain of bottoms, or no gobj of that
+  chain has the attr. Otherwise the first job waits for `EV_ON_OPEN`.
+
+The task ends with `EV_END_TASK {result, last_job, input_data, output_data}`.
+`result` is 0 when every job is done, -1 when a method stopped the task, and
+-2 on a timeout (`output_data.comment` says it). The end runs on the next
+turn, never inside the dispatch that decides it. The task is stopped before
+it publishes `EV_END_TASK`, and a volatile task is destroyed on the turn
+after. A task that its owner stops publishes no end. Jobs in parallel are
+several tasks.
+
+Attributes: `jobs`, `input_data`, `output_data`, `gobj_jobs`, `gobj_results`,
+`timeout`, `idx_job`, `user_data`, `user_data2`, `subscriber`. Trace levels:
+`messages`, `messages2`.
+
 ### C_IEVENT_CLI
 
 Inter-event client — proxies a remote Yuneta service over WebSocket so it looks like a local GObject. Used to communicate with backend yunos.
@@ -1268,6 +1357,7 @@ kernel/js/gobj-js/
     ├── c_ievent_cli.js                ← remote service proxy     (~1 600 LOC)
     ├── lib_treedb.js                  ← TreeDB helpers           (~  580 LOC)
     ├── c_timer.js                     ← Timer GClass             (~  390 LOC)
+    ├── c_task.js                      ← Task GClass              (~  700 LOC)
     ├── c_yuno.js                      ← Yuno GClass              (~  530 LOC)
     ├── dbsimple.js                    ← localStorage persistence (~  140 LOC)
     ├── sprintf.js                     ← printf-style formatting  (~  210 LOC)
