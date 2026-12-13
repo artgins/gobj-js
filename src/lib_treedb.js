@@ -301,7 +301,8 @@ const treedb_field_types = [ // WARNING check tr_treedb.h to update new types
     "percent",
     "base64",
     "coordinates",
-    "gbuffer"
+    "gbuffer",
+    "version"   // sorted part by part (version_cmp), so 7.32.4 < 7.32.11
 ];
 
 function treedb_get_field_desc(col)

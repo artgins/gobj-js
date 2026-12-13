@@ -9,6 +9,23 @@ about which SDK it was built against.
 
 ## Unreleased
 
+## 7.34.1 (2026-12-13)
+
+A new field type of the treedb, and its sorter:
+
+- **`version` is a field type of the treedb.** A column flagged `version`
+  answers `type: "version"` in `treedb_get_field_desc()`. It holds a version
+  as a string, for example `"7.32.11-1"`. gobj-ui 7.34.0 sorts such a column
+  with `version_cmp`. The C side accepts the flag from SDK 7.34.20: an older
+  SDK refuses a schema that uses it.
+- **New `version_cmp(version1, version2)`**, the twin of the C function. It
+  compares two versions segment by segment and answers -1, 0 or 1, like
+  `strcmp`. Both `.` and `-` separate, a missing segment counts as 0, and an
+  empty version is the oldest. So `7.32.4-1` comes before `7.32.11-1`, which
+  a string sort puts the other way round. It is a Tabulator sorter as it is.
+  Test: `tests/version_cmp.test.js` (the cases of the C test, and the
+  versions of a deploy center).
+
 ## 7.34.0 (2026-12-11)
 
 The number of SDK 7.34, and four changes in `src/`:

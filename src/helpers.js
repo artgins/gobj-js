@@ -6023,6 +6023,49 @@ function build_path(...segments)
     return root + (root.endsWith("/")? "" : "/") + tail.join("/");
 }
 
+/************************************************************
+ *  Compare two versions SEGMENT BY SEGMENT. Returns -1, 0 or
+ *  1, like strcmp: the sorter of a treedb column flagged
+ *  `version`, so 7.32.4 comes before 7.32.11, which a string
+ *  sort puts the other way round.
+ *
+ *  - Both '.' and '-' separate, so a release and its revision
+ *    order together ("7.32.11-1"), and so does a yuno's version
+ *    with the SDK after it ("2.24.9-7.34.19").
+ *  - A missing segment counts as 0: "7.11" and "7.11.0" are
+ *    the same version. Empty segments are skipped.
+ *  - A segment is read as its leading digits, and as 0 when it
+ *    has none ("7.x.1" does not throw).
+ *  - An empty version (also null or undefined) is the oldest.
+ *
+ *  Mirrors the C helper version_cmp() from gobj-c/src/helpers.c
+ *  (tests/version_cmp.test.js pins the cases of the C test).
+ *  Never pack the segments into one number: see the WARNING of
+ *  version_cmp() in helpers.h.
+ ************************************************************/
+function version_cmp(version1, version2)
+{
+    function segments(v)
+    {
+        if(v === null || v === undefined) {
+            return [];
+        }
+        return String(v).split(/[.-]/).filter((s) => s !== "");
+    }
+
+    let s1 = segments(version1);
+    let s2 = segments(version2);
+    let n = Math.max(s1.length, s2.length);
+    for(let i = 0; i < n; i++) {
+        let v1 = (i < s1.length)? (parseInt(s1[i], 10) || 0) : 0;
+        let v2 = (i < s2.length)? (parseInt(s2[i], 10) || 0) : 0;
+        if(v1 !== v2) {
+            return (v1 < v2)? -1 : 1;
+        }
+    }
+    return 0;
+}
+
 
 
                     /***************************************
@@ -6517,6 +6560,7 @@ export {
     get_function_name,
     debounce,
     build_path,
+    version_cmp,
 
     json2flat,
     flat2json,
