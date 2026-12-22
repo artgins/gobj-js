@@ -76,6 +76,7 @@ let __global_stats_parser_fn__ = null;
 let dl_global_event_types = [];
 
 let _gclass_register = Object.create(null);
+let _event_type_index = null;   // event types by their name in lower case (event_type_index)
 let __jn_services__ = Object.create(null);    // no prototype: a service named "constructor" is a name like any other
 
 let __yuno__ = null;
@@ -930,6 +931,7 @@ function _register_gclass(
         return -1;
     }
     _gclass_register[gclass_name] = gclass;
+    _event_type_index = null;
     return 0;
 }
 
@@ -1911,6 +1913,7 @@ function gclass_unregister(gclass)
     }
 
     delete _gclass_register[gclass_name];
+    _event_type_index = null;
     return 0;
 }
 
@@ -2025,6 +2028,7 @@ function gclass_add_event_type(gclass, event_name, event_flag)
         return -1;
     }
 
+    _event_type_index = null;
     return _add_event_type(gclass.dl_events, event_name, event_flag);
 }
 
@@ -5216,6 +5220,33 @@ __own_event__           : 0x00000004,   // If gobj_send_event return -1 don't co
 });
 
 /***************************************************************************
+ *  The event types of every registered gclass, by their name in lower
+ *  case: {name: [event_type, ...]}, each list in the order the gclasses
+ *  were registered. Made at the first question after a gclass or an event
+ *  is added or taken off, so it holds the declared names and no other.
+ ***************************************************************************/
+function event_type_index()
+{
+    if(_event_type_index) {
+        return _event_type_index;
+    }
+    let index = new Map();
+    for(let gclass_name in _gclass_register) {
+        for(let event_type of _gclass_register[gclass_name].dl_events) {
+            let lower = event_type.event_name.toLowerCase();
+            let same = index.get(lower);
+            if(same) {
+                same.push(event_type);
+            } else {
+                index.set(lower, [event_type]);
+            }
+        }
+    }
+    _event_type_index = index;
+    return index;
+}
+
+/***************************************************************************
  *  The event type of `event_name` in any registered gclass whose flags
  *  hold one of `event_flag` (0: any), null if none. The C kernel's
  *  gobj_find_event_type(): any case, gclasses only. With `verbose` a miss
@@ -5224,33 +5255,10 @@ __own_event__           : 0x00000004,   // If gobj_send_event return -1 don't co
  ***************************************************************************/
 function gobj_find_event_type(event_name, event_flag, verbose)
 {
-    let name = String(event_name);
-    let lower = name.toLowerCase();
-    /*
-     *  A name of another length is not this one: discarded without
-     *  lowering it. Only when `lower` is ASCII, where every character of a
-     *  name that lowers to it lowers to ONE character (U+0130 lowers to
-     *  two, and none of them is ASCII).
-     */
-    let by_length = !/[^\x00-\x7f]/.test(lower);
-    for(let gclass_name in _gclass_register) {
-        let dl = _gclass_register[gclass_name].dl_events;
-        for(let i=0; i<dl.length; i++) {
-            let event_type = dl[i];
-            if(event_flag && !(event_type.event_flag & event_flag)) {
-                continue;
-            }
-            let declared = event_type.event_name;
-            if(!declared) {
-                continue;
-            }
-            if(declared === name) {
-                return event_type;
-            }
-            if(by_length && declared.length !== lower.length) {
-                continue;
-            }
-            if(declared.toLowerCase() === lower) {
+    let same = event_type_index().get(String(event_name).toLowerCase());
+    if(same) {
+        for(let event_type of same) {
+            if(!event_flag || (event_type.event_flag & event_flag)) {
                 return event_type;
             }
         }
