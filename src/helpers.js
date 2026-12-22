@@ -447,7 +447,7 @@ const SECRET_NAME_PARTS = [
 /*
  *  ... or one of these, once '_', '-', '.' and blanks are taken out
  */
-const SECRET_NAME_JOINED = ["apikey", "sessionid", "sessionkey", "authdata"];
+const SECRET_NAME_JOINED = ["apikey", "sessionid", "sessionkey", "authdata", "key64"];
 /*
  *  ... or one of these as a WHOLE segment, a run of letters and digits
  *  (pass, db_pass, user-pin, sim_pin, otp, user[pin]): inside a word they

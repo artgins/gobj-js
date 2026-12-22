@@ -15,6 +15,8 @@ about which SDK it was built against.
 - **`require("@yuneta/gobj-js")` works.** Up to 7.34.1 it threw *"exports is
   not defined in ES module scope"*. The CommonJS files are now `gobj-js.cjs`
   and `gobj-js.min.cjs`. The `import` of the package does not change.
+- `key64` (the private key of `install-cert`) is the name of a secret, as in the
+  C kernel: a trace hides its value.
 - `gobj_find_event_type()` reads an index by name. `C_IEVENT_CLI` calls it
   twice for each frame: 15 us became 0.2 us with 1,500 events.
 
