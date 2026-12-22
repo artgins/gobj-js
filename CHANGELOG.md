@@ -9,6 +9,15 @@ about which SDK it was built against.
 
 ## Unreleased
 
+- **`C_TASK`: a task that its owner stops and starts again inside
+  `exec_result` stays in its first job.** In 7.34.0 and 7.34.1 the new run went
+  to its next job, or ended with the answer of the run before.
+- **`require("@yuneta/gobj-js")` works.** Up to 7.34.1 it threw *"exports is
+  not defined in ES module scope"*. The CommonJS files are now `gobj-js.cjs`
+  and `gobj-js.min.cjs`. The `import` of the package does not change.
+- `gobj_find_event_type()` reads an index by name. `C_IEVENT_CLI` calls it
+  twice for each frame: 15 us became 0.2 us with 1,500 events.
+
 ## 7.34.1 (2026-12-13)
 
 A new field type of the treedb, and its sorter:
