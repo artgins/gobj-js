@@ -7,7 +7,7 @@ life between SDK releases. Rule set on 2026-08-28; before it the line had
 drifted to 7.13.x while the SDK was at 7.16.2, which told a consumer nothing
 about which SDK it was built against.
 
-## Unreleased
+## 7.34.2 (2026-12-22)
 
 - **`C_TASK`: a task that its owner stops and starts again inside
   `exec_result` stays in its first job.** In 7.34.0 and 7.34.1 the new run went
@@ -19,6 +19,7 @@ about which SDK it was built against.
   C kernel: a trace hides its value.
 - `gobj_find_event_type()` reads an index by name. `C_IEVENT_CLI` calls it
   twice for each frame: 15 us became 0.2 us with 1,500 events.
+- Development dependencies: jsdom 31.3.0 and vite 8.4.5.
 
 ## 7.34.1 (2026-12-13)
 
