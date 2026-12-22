@@ -447,14 +447,14 @@ const SECRET_NAME_PARTS = [
 /*
  *  ... or one of these, once '_', '-', '.' and blanks are taken out
  */
-const SECRET_NAME_JOINED = ["apikey", "sessionid", "sessionkey", "authdata", "key64"];
+const SECRET_NAME_JOINED = ["apikey", "sessionid", "sessionkey", "authdata"];
 /*
  *  ... or one of these as a WHOLE segment, a run of letters and digits
  *  (pass, db_pass, user-pin, sim_pin, otp, user[pin]): inside a word they
  *  are other words (passive, bypass, compass, ping, mapping, spinner,
  *  otpx). Up to 7.26.19 they were no names (NAMES_7_26_9).
  */
-const SECRET_NAME_SEGMENTS = ["pass", "pin", "otp"];
+const SECRET_NAME_SEGMENTS = ["pass", "pin", "otp", "key64"];
 /*
  *  A name with one of these SEGMENTS (split by '_', '-', '.' and blanks)
  *  is not a secret: it names something ABOUT a credential (token_endpoint,

@@ -277,7 +277,7 @@ describe("a secret by its value, and pass/pin/otp as whole segments (the C kerne
             expect(is_secret_name(name), name).toBe(true);
         }
         for(const name of ["passive", "bypass", "compass", "ping", "mapping", "spinner", "otpx", "pin2",
-                           "pin_count", "key", "cert", "cert_pem", "crt64", "content64"]) {
+                           "pin_count", "key", "cert", "cert_pem", "key640", "crt64", "content64"]) {
             expect(is_secret_name(name), name).toBe(false);
         }
     });
