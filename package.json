@@ -5,11 +5,11 @@
   "author": "ArtGins",
   "license": "MIT",
   "type": "module",
-  "main": "dist/gobj-js.cjs.js",
+  "main": "dist/gobj-js.cjs",
   "module": "dist/gobj-js.es.js",
   "exports": {
     "import": "./dist/gobj-js.es.js",
-    "require": "./dist/gobj-js.cjs.js"
+    "require": "./dist/gobj-js.cjs"
   },
   "files": [
     "dist/",

@@ -101,7 +101,7 @@ export default defineConfig({
                     name: "gobjJs",
                     format: "cjs",
                     dir: "dist",
-                    entryFileNames: "gobj-js.cjs.js",
+                    entryFileNames: "gobj-js.cjs",
                 },
                 // Non-minified IIFE Module
                 {
@@ -131,7 +131,7 @@ export default defineConfig({
                     name: "gobjJs",
                     format: "cjs",
                     dir: "dist",
-                    entryFileNames: "gobj-js.cjs.min.js",
+                    entryFileNames: "gobj-js.min.cjs",
                     plugins: [terser()]
                 },
                 // Minified IIFE Module
