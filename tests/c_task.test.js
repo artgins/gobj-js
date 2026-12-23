@@ -28,6 +28,7 @@ import {
 let yuno = null;
 let ends = [];      // each EV_END_TASK that the owner heard: {task, kw}
 let on_end = null;  // what the owner does in EV_END_TASK
+let on_result = null;   // what the owner does inside a result
 let calls = [];     // the methods of the jobs, in the order they ran
 let errors = [];    // the ERRORs logged
 let traces = [];    // the trace lines (msg)
@@ -89,6 +90,9 @@ function register_owner()
             calls.push(`${job.name}:result:${kw.result}`);
             if(job.keep) {
                 gobj_read_attr(task, "output_data")[job.keep] = kw.data.value;
+            }
+            if(on_result) {
+                on_result(task, kw);
             }
             return job.result === undefined ? CONTINUE_TASK : job.result;
         },
@@ -176,6 +180,7 @@ beforeEach(() => {
     errors = [];
     traces = [];
     on_end = null;
+    on_result = null;
 });
 
 describe("C_TASK runs its jobs one after the other", () => {
@@ -458,6 +463,36 @@ describe("C_TASK and its owner", () => {
         answer(m.worker, 0);
         await turn();
         expect(ends.map((e) => e.kw.result)).toEqual([0]);
+    });
+
+    test("a task started again inside a result stays in its first job", async () => {
+        for(const result of [CONTINUE_TASK, STOP_TASK]) {
+            calls = [];
+            ends = [];
+            const m = make();
+            const task = task_of(m, [job("a"), job("b", {result: result})]);
+            let again = 1;
+            on_result = (t) => {
+                if(current_job(t).name === "b" && again-- > 0) {
+                    gobj_stop(t);
+                    gobj_start(t);
+                }
+            };
+            gobj_start(task);
+            answer(m.worker, 0);        // a, run 1
+            answer(m.worker, 1);        // b, run 1: the owner starts it again
+            await turn();
+            expect(calls).toEqual(["a:action", "a:result:0", "b:action", "b:result:1", "a:action"]);
+            expect(gobj_read_integer_attr(task, "idx_job")).toBe(0);
+            expect(gobj_current_state(task)).toBe("ST_IDLE");
+            expect(ends).toEqual([]);
+            answer(m.worker, 2);        // a, run 2
+            answer(m.worker, 3);        // b, run 2
+            await turn();
+            expect(calls.slice(5)).toEqual(["a:result:2", "b:action", "b:result:3"]);
+            expect(ends.map((e) => e.kw.result)).toEqual([result]);
+        }
+        expect(errors).toEqual([]);
     });
 
     test("a volatile task is destroyed after its end", async () => {

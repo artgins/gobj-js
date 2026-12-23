@@ -5,13 +5,14 @@
  *      letters, in the first gclass that declares it with the flag
  *      asked, `null` when nobody does.
  *
- *      C_IEVENT_CLI asks it twice for every frame it receives, so the
- *      scan compares before it lowers: the same name first, a name of
- *      another length never. The answers are pinned here because that
- *      shortcut must not change one: the type returned is the FIRST
- *      match of the scan, in the order the gclasses were registered,
- *      whether it matches as written or in another case; and a name
- *      whose lower case has another length (U+0130) still matches.
+ *      C_IEVENT_CLI asks it twice for every frame it receives, so it
+ *      reads an index of the names in lower case and does not scan the
+ *      gclasses. The answers are pinned here because the index must not
+ *      change one: the type returned is the FIRST match in the order the
+ *      gclasses were registered, whether it matches as written or in
+ *      another case; a name whose lower case has another length (U+0130)
+ *      still matches; and a gclass or an event added or taken off after a
+ *      question is seen by the next one.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
@@ -22,6 +23,8 @@ import {
     event_flag_t,
     gclass_create,
     gclass_find_by_name,
+    gclass_unregister,
+    gclass_add_event_type,
     gobj_start_up,
     gobj_find_event_type,
     set_log_callback,
@@ -122,6 +125,38 @@ describe("gobj_find_event_type", () => {
         const dotted = event_type_of("C_FIND_FIRST", "EV_FIND_İ");
         expect(gobj_find_event_type("EV_FIND_İ", 0, false)).toBe(dotted);
         expect(gobj_find_event_type("ev_find_i̇", 0, false)).toBe(dotted);
+    });
+
+    test("what is added or taken off after a question is seen by the next one", () => {
+        const make = (flag) => gclass_create(
+            "C_FIND_LATE",
+            [["EV_FIND_LATE", flag]],
+            [["ST_IDLE", [["EV_FIND_LATE", () => 0, null]]]],
+            {}, 0, [SDATA_END()], {}, 0, 0, 0, 0
+        );
+        expect(gobj_find_event_type("ev_find_late", 0, false)).toBeNull();
+        const gclass = make(0);
+        const late = event_type_of("C_FIND_LATE", "EV_FIND_LATE");
+        expect(gobj_find_event_type("ev_find_late", 0, false)).toBe(late);
+
+        expect(gobj_find_event_type("ev_find_later", 0, false)).toBeNull();
+        gclass_add_event_type(gclass, "EV_FIND_LATER", event_flag_t.EVF_PUBLIC_EVENT);
+        expect(gobj_find_event_type("ev_find_later", event_flag_t.EVF_PUBLIC_EVENT, false))
+            .toBe(event_type_of("C_FIND_LATE", "EV_FIND_LATER"));
+
+        expect(gclass_unregister("C_FIND_LATE")).toBe(0);
+        expect(gobj_find_event_type("EV_FIND_LATE", 0, false)).toBeNull();
+        expect(gobj_find_event_type("EV_FIND_LATER", 0, false)).toBeNull();
+        make(event_flag_t.EVF_PUBLIC_EVENT);
+        expect(gobj_find_event_type("EV_FIND_LATE", event_flag_t.EVF_PUBLIC_EVENT, false))
+            .toBe(event_type_of("C_FIND_LATE", "EV_FIND_LATE"));
+        expect(gclass_unregister("C_FIND_LATE")).toBe(0);
+    });
+
+    test("the name of a property of every object is no event", () => {
+        for(const name of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+            expect(gobj_find_event_type(name, 0, false)).toBeNull();
+        }
     });
 
     test("a miss is null, logged only with verbose, the name as given", () => {

@@ -80,7 +80,8 @@
  *          end stops the task BEFORE it publishes EV_END_TASK, and a
  *          volatile task is destroyed on the turn after. A task that its
  *          owner stops publishes no end; one that it starts again drops the
- *          end of the run before (each end names its run).
+ *          end of the run before (each end names its run), also inside a
+ *          result: the new run stays in its first job.
  *
  *          Jobs in parallel are several tasks: one task is one sequence.
  *
@@ -524,13 +525,15 @@ function ac_on_message(gobj, event, kw, src)
 
     trace_call(gobj, "RESULT", lmethod);
 
+    const run = priv.run;
     const ret = call_method(gobj, "exec_result", kw);
 
     trace_call(gobj, "RESULT", lmethod, ret);
 
-    if(!gobj_is_running(gobj)) {
+    if(!gobj_is_running(gobj) || priv.run !== run) {
         /*  Stopped inside its result (its owner stopped it in what the
-         *  result published): the run is over, no next job  */
+         *  result published), and perhaps started again: the run of this
+         *  result is over, no next job  */
         return 0;
     }
     if(ret < 0) {

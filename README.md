@@ -146,10 +146,10 @@ ncu -u && npm install
 | File | Format | Use |
 |------|--------|-----|
 | `gobj-js.es.js` | ES modules | bundlers, modern browsers |
-| `gobj-js.cjs.js` | CommonJS | Node.js |
+| `gobj-js.cjs` | CommonJS | Node.js, `require("@yuneta/gobj-js")` |
 | `gobj-js.umd.js` | UMD | legacy bundlers |
 | `gobj-js.iife.js` | IIFE | `<script>` tag |
-| `*.min.js` | minified variants | production |
+| `*.min.js`, `gobj-js.min.cjs` | minified variants | production |
 
 ---
 

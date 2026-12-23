@@ -56,6 +56,20 @@ The key of the end user: values that only their owner reads. It is not in
 - **`e2e` is a field attribute of the treedb.** `treedb_get_field_desc()`
   answers `is_e2e: true` for a column flagged `e2e`.
 
+## 7.34.2 (2026-12-22)
+
+- **`C_TASK`: a task that its owner stops and starts again inside
+  `exec_result` stays in its first job.** In 7.34.0 and 7.34.1 the new run went
+  to its next job, or ended with the answer of the run before.
+- **`require("@yuneta/gobj-js")` works.** Up to 7.34.1 it threw *"exports is
+  not defined in ES module scope"*. The CommonJS files are now `gobj-js.cjs`
+  and `gobj-js.min.cjs`. The `import` of the package does not change.
+- `key64` (the private key of `install-cert`) is the name of a secret, as in the
+  C kernel: a trace hides its value.
+- `gobj_find_event_type()` reads an index by name. `C_IEVENT_CLI` calls it
+  twice for each frame: 15 us became 0.2 us with 1,500 events.
+- Development dependencies: jsdom 31.3.0 and vite 8.4.5.
+
 ## 7.34.1 (2026-12-13)
 
 A new field type of the treedb, and its sorter:
