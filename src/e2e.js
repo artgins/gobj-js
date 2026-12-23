@@ -144,9 +144,9 @@ const MLKEM768_SECRET_SIZE = 2400;
 const MLKEM768_CIPHERTEXT_SIZE = 1088;
 const IDENTITY_CONTEXT = "e2e-identity";
 
-/*  The shape the backend checks (tr_treedb.c, e2e_value_ok()): keep the two
- *  the same.  */
-const E2E_VALUE_RE = /^e2e:1:([A-Za-z0-9_-]{1,64}):([A-Za-z0-9+/=]{16}):((?:[A-Za-z0-9+/=]{4}){6,})$/;
+const KEY_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const NONCE_TEXT_SIZE = 16;             // base64 of NONCE_SIZE bytes
+const E2E_MIN_CIPHERTEXT_TEXT_SIZE = 24;    // base64 of the tag alone
 
 /***************************************************************
  *              Helpers
@@ -198,6 +198,66 @@ function wipe(bytes)
     }
 }
 
+/*
+ *  Has the text, from `from` on, only characters of base64? A loop and not
+ *  a regular expression: a value can hold megabytes, and a repeated group
+ *  over them ends the stack of the engine ("Maximum call stack size
+ *  exceeded"), so a value was written that nobody could read.
+ */
+function is_base64_text(text, from)
+{
+    for(let i = from; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        const ok = (c >= 0x41 && c <= 0x5A) ||      // A-Z
+            (c >= 0x61 && c <= 0x7A) ||             // a-z
+            (c >= 0x30 && c <= 0x39) ||             // 0-9
+            c === 0x2B || c === 0x2F || c === 0x3D; // + / =
+        if(!ok) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ *  The parts of a value, {key_id, nonce, ciphertext}, or null when it is
+ *  not one. The shape the backend checks (tr_treedb.c, e2e_value_ok()):
+ *  keep the two the same.
+ */
+function parse_value(value)
+{
+    if(typeof value !== "string" || !value.startsWith(E2E_PREFIX)) {
+        return null;
+    }
+    const id_end = value.indexOf(":", E2E_PREFIX.length);
+    if(id_end < 0) {
+        return null;
+    }
+    const key_id = value.slice(E2E_PREFIX.length, id_end);
+    const nonce_start = id_end + 1;
+    const nonce_end = nonce_start + NONCE_TEXT_SIZE;
+    if(!KEY_ID_RE.test(key_id) || value[nonce_end] !== ":") {
+        return null;
+    }
+    const nonce = value.slice(nonce_start, nonce_end);
+    const ciphertext_size = value.length - (nonce_end + 1);
+    if(!is_base64_text(nonce, 0) || ciphertext_size < E2E_MIN_CIPHERTEXT_TEXT_SIZE ||
+            ciphertext_size % 4 !== 0 || !is_base64_text(value, nonce_end + 1)) {
+        return null;
+    }
+    return {key_id, nonce, ciphertext: value.slice(nonce_end + 1)};
+}
+
+/*
+ *  The form of a passphrase that is hashed: NFC. The same letters typed on
+ *  two devices can be other code points (an "é" is one, or an "e" and an
+ *  accent), and they would be another passphrase.
+ */
+function normalize_passphrase(passphrase)
+{
+    return passphrase.normalize("NFC");
+}
+
 function check_passphrase(passphrase)
 {
     if(typeof passphrase !== "string" || passphrase.length === 0) {
@@ -213,7 +273,7 @@ function check_passphrase(passphrase)
 function check_new_passphrase(passphrase)
 {
     check_passphrase(passphrase);
-    if(Array.from(passphrase).length < E2E_MIN_PASSPHRASE_LENGTH) {
+    if(Array.from(normalize_passphrase(passphrase)).length < E2E_MIN_PASSPHRASE_LENGTH) {
         throw new Error(
             `e2e: a new passphrase has ${E2E_MIN_PASSPHRASE_LENGTH} characters at least`
         );
@@ -282,7 +342,7 @@ function check_iterations(iterations)
 async function derive_wrapping_key(passphrase, salt, iterations)
 {
     const material = await subtle().importKey(
-        "raw", text_bytes(passphrase), "PBKDF2", false, ["deriveKey"]
+        "raw", text_bytes(normalize_passphrase(passphrase)), "PBKDF2", false, ["deriveKey"]
     );
     return subtle().deriveKey(
         {name: "PBKDF2", hash: "SHA-256", salt: salt, iterations: iterations},
@@ -535,7 +595,7 @@ async function unwrap_raw_key(descriptor, passphrase)
  ***************************************************************************/
 function e2e_is_value(value)
 {
-    return typeof value === "string" && E2E_VALUE_RE.test(value);
+    return parse_value(value) !== null;
 }
 
 /***************************************************************************
@@ -543,8 +603,8 @@ function e2e_is_value(value)
  ***************************************************************************/
 function e2e_value_key_id(value)
 {
-    const match = typeof value === "string"? E2E_VALUE_RE.exec(value) : null;
-    return match? match[1] : null;
+    const parts = parse_value(value);
+    return parts? parts.key_id : null;
 }
 
 /***************************************************************************
@@ -708,11 +768,11 @@ async function e2e_decrypt(key, value, context)
     if(value === "" || value === null || value === undefined) {
         return "";
     }
-    const match = typeof value === "string"? E2E_VALUE_RE.exec(value) : null;
-    if(!match) {
+    const parts = parse_value(value);
+    if(!parts) {
         throw new Error("e2e: not an encrypted value");
     }
-    if(match[1] !== key.key_id) {
+    if(parts.key_id !== key.key_id) {
         throw new Error("e2e: the value is of another key");
     }
     let plain;
@@ -720,11 +780,11 @@ async function e2e_decrypt(key, value, context)
         plain = await subtle().decrypt(
             {
                 name: "AES-GCM",
-                iv: base64_to_bytes(match[2]),
+                iv: base64_to_bytes(parts.nonce),
                 additionalData: value_aad(key.key_id, context),
             },
             key.crypto_key,
-            base64_to_bytes(match[3])
+            base64_to_bytes(parts.ciphertext)
         );
     } catch(error) {
         throw new Error("e2e: the value does not decrypt");

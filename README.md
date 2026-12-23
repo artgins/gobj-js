@@ -1301,7 +1301,7 @@ const descriptor2 = await e2e_change_passphrase(
 | Function | What it does |
 |---|---|
 | `e2e_create_key(passphrase, {iterations})` | Makes a random data key of 256 bits and wraps it with the passphrase (PBKDF2-HMAC-SHA256, 600 000 iterations by default). Resolves `{descriptor, key}`. Rejects a passphrase of fewer than 12 characters (`E2E_MIN_PASSPHRASE_LENGTH`): `"e2e: a new passphrase has 12 characters at least"` |
-| `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"`, and with `"e2e: not a key descriptor"` for what is not one. The passphrase is taken as it is, of any length |
+| `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"`, and with `"e2e: not a key descriptor"` for what is not one. The passphrase may have any length |
 | `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. The new passphrase has 12 characters at least |
 | `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""`. The context is required: an empty one rejects with `"e2e: a context is a string that is not empty..."` |
 | `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed. The context is required, as in `e2e_encrypt()` |
@@ -1322,6 +1322,9 @@ Rules:
   try cost 600 000 hashes, which stops nothing but a short passphrase. The
   module refuses a new one of fewer than 12 characters, and that is a floor,
   not a measure of strength.
+- **The passphrase is hashed in its Unicode form NFC**, so the same letters
+  open the descriptor on every device: `"caf\u00e9"` and `"cafe\u0301"` are the
+  same passphrase. The length is counted in that form too.
 - **The context is the place of the value**, `<topic>^<id>^<column>`. The
   backend cannot move a value to another place: it does not decrypt there.
   Give the same context to `e2e_encrypt()` and to `e2e_decrypt()`.

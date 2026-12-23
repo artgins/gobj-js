@@ -159,6 +159,22 @@ describe("the key of a user", () => {
             .rejects.toThrow("e2e: not a key descriptor");
     });
 
+    test("the same letters are the same passphrase, however a device writes them", async () => {
+        const composed = "contrase\u00f1a de caf\u00e9";
+        const decomposed = composed.normalize("NFD");
+        expect(decomposed).not.toBe(composed);
+        const {descriptor, key} = await e2e_create_key(composed, FAST);
+        const other = await e2e_open_key(descriptor, decomposed);
+        expect(other.key_id).toBe(key.key_id);
+        const value = await e2e_encrypt(key, "x", CTX);
+        expect(await e2e_decrypt(other, value, CTX)).toBe("x");
+        const again = await e2e_create_key(decomposed, FAST);
+        expect((await e2e_open_key(again.descriptor, composed)).key_id).toBe(again.key.key_id);
+        // The accents apart do not count as characters: 11 letters
+        await expect(e2e_create_key("\u00e1\u00e9\u00ed\u00f3\u00fabcdfgh".normalize("NFD"), FAST))
+            .rejects.toThrow("12 characters");
+    });
+
     test("a new passphrase wraps the same key: no value is encrypted again", async () => {
         const {descriptor, key} = await e2e_create_key("the old one of them", FAST);
         const value = await e2e_encrypt(key, "kept across the change", "notes^n1^secret");
@@ -194,6 +210,16 @@ describe("the values", () => {
             }
             expect(await e2e_decrypt(key, value, CTX)).toBe(text);
         }
+    });
+
+    test("a text of megabytes comes back too", async () => {
+        const {key} = await e2e_create_key(PASS, FAST);
+        const text = "0123456789abcdef".repeat(256 * 1024);     // 4 MB
+        const value = await e2e_encrypt(key, text, CTX);
+        expect(e2e_is_value(value)).toBe(true);
+        expect(e2e_value_key_id(value)).toBe(key.key_id);
+        expect(await e2e_decrypt(key, value, CTX) === text).toBe(true);
+        expect(e2e_is_value(value.slice(0, -4) + "AA*A")).toBe(false);
     });
 
     test("no value is an empty text, both ways", async () => {

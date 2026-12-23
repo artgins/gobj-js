@@ -26,7 +26,11 @@ The key of the end user: values that only their owner reads. It is not in
   an old value of the same place, and an application that must know the
   newest one puts a counter inside the text. A lost passphrase is lost data.
   A new passphrase has 12 characters at least (`E2E_MIN_PASSPHRASE_LENGTH`):
-  who has the descriptor tries passphrases offline. Every rejection is an
+  who has the descriptor tries passphrases offline. The passphrase is hashed
+  in its Unicode form NFC, so the same letters open the descriptor on every
+  device. A value can hold megabytes of text: its shape is read with a loop,
+  not with a regular expression, which ended the stack of the engine from
+  some 2.8 MB on and left a value that nobody could read. Every rejection is an
   `Error` whose message starts with `e2e:`. It needs WebCrypto: `https` or
   `localhost` in a browser, Node 22 or later. The C side accepts the flag
   after SDK 7.35.0: an older SDK refuses a schema that uses it. Test:
