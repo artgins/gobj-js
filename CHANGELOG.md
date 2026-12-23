@@ -9,6 +9,24 @@ about which SDK it was built against.
 
 ## Unreleased
 
+The key of the end user: values that only their owner reads.
+
+- **New `e2e.js`: end-to-end encrypted values.** A column of a treedb flagged
+  `e2e` holds a value that the client encrypts and the backend keeps as a
+  text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The backend has no key.
+  `e2e_create_key(passphrase)` makes a random data key and wraps it with the
+  passphrase (PBKDF2-HMAC-SHA256, 600 000 iterations) in a descriptor with no
+  secret in clear. `e2e_open_key()` opens it on any device,
+  `e2e_change_passphrase()` wraps the same key with another passphrase, and
+  `e2e_encrypt()` / `e2e_decrypt()` write and read a value with AES-256-GCM.
+  A value is bound to its context, so the backend cannot move it to another
+  node. A lost passphrase is lost data. It needs WebCrypto: `https` or
+  `localhost` in a browser, Node 20 or later. The C side accepts the flag
+  after SDK 7.34.57: an older SDK refuses a schema that uses it. Test:
+  `tests/e2e.test.js`.
+- **`e2e` is a field attribute of the treedb.** `treedb_get_field_desc()`
+  answers `is_e2e: true` for a column flagged `e2e`.
+
 ## 7.34.1 (2026-12-13)
 
 A new field type of the treedb, and its sorter:

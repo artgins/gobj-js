@@ -33,6 +33,7 @@ Licensed under the [MIT License](http://www.opensource.org/licenses/mit-license)
 - [Public API](#public-api)
 - [Built-in GClasses](#built-in-gclasses)
 - [TreeDB Helpers](#treedb-helpers)
+- [End-to-end encrypted values (`e2e`)](#end-to-end-encrypted-values-e2e)
 - [Writing a Custom GClass](#writing-a-custom-gclass)
 - [Source Layout](#source-layout)
 
@@ -1250,6 +1251,79 @@ create_template_record(template, kw)        // instantiate from template
 
 ---
 
+## End-to-end encrypted values (`e2e`)
+
+A column of a treedb flagged `e2e` holds a value that only its end user can
+read. The client encrypts it with these functions. The backend keeps the text
+and has no key: it refuses a plain value in such a column, and it cannot
+filter, sort nor check what is inside. The value is a string,
+`e2e:1:<key id>:<nonce>:<ciphertext>`.
+
+The column, in the schema of the treedb (SDK after 7.34.57):
+
+```c
+'secret': {
+    'header': 'Private notes',
+    'fillspace': 30,
+    'type': 'string',
+    'flag': ['persistent', 'writable', 'e2e']
+}
+```
+
+```javascript
+import {
+    e2e_create_key,
+    e2e_open_key,
+    e2e_change_passphrase,
+    e2e_encrypt,
+    e2e_decrypt,
+    e2e_is_value,
+} from "@yuneta/gobj-js";
+
+// Once for a user: a new key, wrapped by the passphrase
+const {descriptor, key} = await e2e_create_key("correct horse battery");
+// `descriptor` is plain JSON with no secret in clear: store it, for example
+// in the node of the user. `key` stays in memory.
+
+// On another device, or after a reload
+const key2 = await e2e_open_key(descriptor, "correct horse battery");
+
+// Write and read a value. The context names where the value lives
+const value = await e2e_encrypt(key, "my private note", "notes^n1^secret");
+const text = await e2e_decrypt(key, value, "notes^n1^secret");
+
+// A new passphrase: the values are not encrypted again
+const descriptor2 = await e2e_change_passphrase(descriptor, "correct horse battery", "a new one");
+```
+
+| Function | What it does |
+|---|---|
+| `e2e_create_key(passphrase, {iterations})` | Makes a random data key of 256 bits and wraps it with the passphrase (PBKDF2-HMAC-SHA256, 600 000 iterations by default). Resolves `{descriptor, key}` |
+| `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"` |
+| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase |
+| `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""` |
+| `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed |
+| `e2e_is_value(value)`, `e2e_value_key_id(value)`, `e2e_is_key_descriptor(descriptor)` | The shapes, with no key |
+
+`treedb_get_field_desc(col)` answers `is_e2e: true` for such a column.
+
+Rules:
+
+- **A lost passphrase is lost data**, when no other descriptor of the data key
+  exists. Nobody else has the key. Say it to the user before the first value.
+- Every function that encrypts returns a Promise. A resolved promise is a
+  notification of the system: send an event from its `.then()` and do the
+  work in the action of the FSM.
+- Never put `key` in a `kw`, in `localStorage` nor in a log. Keep it in the
+  private data of the gobj. Its `CryptoKey` cannot be exported.
+- It needs WebCrypto: a browser in a secure context (`https`, or
+  `localhost`), or Node 20 or later.
+- The cipher is symmetric with keys of 256 bits, so a quantum computer does
+  not break it. To share a value with another user needs a public key, and it
+  is not here.
+
+---
+
 ## Writing a Custom GClass
 
 ```javascript
@@ -1356,6 +1430,7 @@ kernel/js/gobj-js/
     ├── helpers.js                     ← utilities, JSON, logging (~4 700 LOC)
     ├── c_ievent_cli.js                ← remote service proxy     (~1 600 LOC)
     ├── lib_treedb.js                  ← TreeDB helpers           (~  580 LOC)
+    ├── e2e.js                         ← end-to-end encrypted values (~ 420 LOC)
     ├── c_timer.js                     ← Timer GClass             (~  390 LOC)
     ├── c_task.js                      ← Task GClass              (~  700 LOC)
     ├── c_yuno.js                      ← Yuno GClass              (~  530 LOC)
