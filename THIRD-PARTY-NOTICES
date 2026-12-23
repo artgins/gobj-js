@@ -68,8 +68,9 @@ THE SOFTWARE.
 ------------------------------------------------------------------------------
 @noble/hashes
 ------------------------------------------------------------------------------
-The hashes of @noble/post-quantum, from
-https://github.com/paulmillr/noble-hashes, version 2.5.1; built into dist/.
+Argon2id (RFC 9106), used by src/e2e.js, and the hashes of
+@noble/post-quantum, from https://github.com/paulmillr/noble-hashes, version
+2.5.1; built into dist/.
 License: MIT
 
 The MIT License (MIT)

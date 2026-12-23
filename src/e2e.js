@@ -17,15 +17,17 @@
  *      The values are encrypted with a random DATA KEY of 256 bits
  *      (AES-256-GCM, a random nonce of 96 bits for each value). The data
  *      key never leaves the client in clear: it is kept WRAPPED by a key
- *      derived from the passphrase of the user (PBKDF2-HMAC-SHA256), in
+ *      derived from the passphrase of the user (Argon2id, RFC 9106), in
  *      a KEY DESCRIPTOR that has no secret in clear and that the
  *      application stores wherever it wants, usually in the node of the
  *      user:
  *
  *          {
  *              "e2e": 1,
- *              "kdf": "PBKDF2-SHA256",
- *              "iterations": 600000,
+ *              "kdf": "Argon2id",
+ *              "memory_kib": 65536,
+ *              "passes": 3,
+ *              "lanes": 4,
  *              "salt": "<base64>",
  *              "key_id": "<8 hex digits>",
  *              "wrapped_key": "<base64 nonce>:<base64 ciphertext>"
@@ -42,10 +44,19 @@
  *
  *      The descriptor is all that an OFFLINE attack needs: who has it
  *      (the platform, each backup of it) tries passphrases at its own
- *      speed, with no server in between. PBKDF2 makes each try cost
- *      600000 hashes, which stops nothing but a short passphrase. So a
- *      NEW passphrase has E2E_MIN_PASSPHRASE_LENGTH characters at least,
- *      and the application should ask for several words.
+ *      speed, with no server in between. Argon2id makes each try fill 64
+ *      MiB of memory three times, so a graphics card, which has thousands
+ *      of cores and not the memory for them all, tries few at once. It
+ *      makes a good passphrase much more expensive to find, and it does
+ *      not save one that is in a list. So a NEW passphrase has
+ *      E2E_MIN_PASSPHRASE_LENGTH characters at least, and the application
+ *      should ask for several words.
+ *
+ *      Argon2id is not in WebCrypto: it is JavaScript (the library
+ *      @noble/hashes), about half a second in a computer and more in a
+ *      phone, each time that a passphrase is used and never for a value.
+ *      It gives the turn back to the page as it works: the drawing, the
+ *      timers and the websocket go on.
  *
  *      A value is bound to its CONTEXT, the place where it lives
  *      ("<topic>^<id>^<column>"): the backend cannot move it to another
@@ -122,6 +133,7 @@
  *          All Rights Reserved.
  ***********************************************************************/
 
+import { argon2idAsync } from "@noble/hashes/argon2.js";
 import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 
 /***************************************************************
@@ -129,10 +141,21 @@ import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
  ***************************************************************/
 const E2E_VERSION = 1;
 const E2E_PREFIX = "e2e:1:";
-const E2E_KDF = "PBKDF2-SHA256";
-const E2E_DEFAULT_ITERATIONS = 600000;
-const E2E_MIN_ITERATIONS = 100000;
-const E2E_MAX_ITERATIONS = 10000000;
+const E2E_KDF = "Argon2id";
+/*
+ *  The cost of a passphrase. The default is the option of RFC 9106 (§4) for
+ *  a machine with little memory; the least is the minimum of OWASP. The
+ *  most is what a descriptor from the backend can ask to this device.
+ */
+const E2E_DEFAULT_MEMORY_KIB = 65536;   // 64 MiB
+const E2E_MIN_MEMORY_KIB = 19456;       // 19 MiB
+const E2E_MAX_MEMORY_KIB = 262144;      // 256 MiB
+const E2E_DEFAULT_PASSES = 3;
+const E2E_MIN_PASSES = 2;
+const E2E_MAX_PASSES = 10;
+const E2E_LANES = 4;
+const E2E_MAX_LANES = 16;
+const E2E_KDF_TICK = 25;                // ms of work between two turns of the page
 const E2E_MIN_PASSPHRASE_LENGTH = 12;   // of a NEW passphrase, in characters
 const FINGERPRINT_SIZE = 16;            // bytes: 32 hex digits, in groups of 4
 const NONCE_SIZE = 12;
@@ -326,31 +349,95 @@ function same_fingerprint(a, b)
     return digits_a.length === 2*FINGERPRINT_SIZE && digits_a === digits_b;
 }
 
-function check_iterations(iterations)
+function in_range(n, min, max)
 {
-    if(!Number.isInteger(iterations) ||
-            iterations < E2E_MIN_ITERATIONS || iterations > E2E_MAX_ITERATIONS) {
+    return Number.isInteger(n) && n >= min && n <= max;
+}
+
+/*
+ *  The cost of a derivation, {memory_kib, passes, lanes}: of a descriptor,
+ *  or of the options of a caller. Out of its range it rejects: a descriptor
+ *  that the backend changed must not take all the memory of the device.
+ */
+function check_cost(cost)
+{
+    if(!in_range(cost.memory_kib, E2E_MIN_MEMORY_KIB, E2E_MAX_MEMORY_KIB)) {
         throw new Error(
-            `e2e: iterations out of range (${E2E_MIN_ITERATIONS} to ${E2E_MAX_ITERATIONS})`
+            `e2e: memory_kib out of range (${E2E_MIN_MEMORY_KIB} to ${E2E_MAX_MEMORY_KIB})`
         );
     }
+    if(!in_range(cost.passes, E2E_MIN_PASSES, E2E_MAX_PASSES)) {
+        throw new Error(`e2e: passes out of range (${E2E_MIN_PASSES} to ${E2E_MAX_PASSES})`);
+    }
+    if(!in_range(cost.lanes, 1, E2E_MAX_LANES)) {
+        throw new Error(`e2e: lanes out of range (1 to ${E2E_MAX_LANES})`);
+    }
+}
+
+/*
+ *  The cost of a new descriptor: what the caller says, or the default. With
+ *  `floor` (a descriptor) a cost that the caller does not say is never
+ *  lower than the one of that descriptor.
+ */
+function cost_of_new(options, floor)
+{
+    const said = options || {};
+    const cost = {
+        memory_kib: said.memory_kib ||
+            Math.max(E2E_DEFAULT_MEMORY_KIB, floor? floor.memory_kib : 0),
+        passes: said.passes ||
+            Math.max(E2E_DEFAULT_PASSES, floor? floor.passes : 0),
+        lanes: E2E_LANES,
+    };
+    check_cost(cost);
+    return cost;
+}
+
+/*
+ *  Run a long work that gives its turn back now and then, with the timers,
+ *  the messages and the drawing of the page before it. The library gives
+ *  the turn with scheduler.yield() where there is one, and what goes on
+ *  after it has the priority of the task that called it: with the normal
+ *  one it passes before every timer and every message of a websocket, which
+ *  waited for the whole derivation. Where there is no scheduler (Safari,
+ *  Node) the library uses setTimeout(), which waits its turn.
+ */
+function run_behind_the_page(work)
+{
+    const scheduler = globalThis.scheduler;
+    if(scheduler && typeof scheduler.postTask === "function") {
+        return scheduler.postTask(work, {priority: "background"});
+    }
+    return work();
 }
 
 /*
  *  The key that wraps the data key, from the passphrase
  */
-async function derive_wrapping_key(passphrase, salt, iterations)
+async function derive_wrapping_key(passphrase, salt, cost)
 {
-    const material = await subtle().importKey(
-        "raw", text_bytes(normalize_passphrase(passphrase)), "PBKDF2", false, ["deriveKey"]
-    );
-    return subtle().deriveKey(
-        {name: "PBKDF2", hash: "SHA-256", salt: salt, iterations: iterations},
-        material,
-        {name: "AES-GCM", length: 256},
-        false,
-        ["encrypt", "decrypt"]
-    );
+    const password = text_bytes(normalize_passphrase(passphrase));
+    let derived = null;
+    try {
+        derived = await run_behind_the_page(() => argon2idAsync(password, salt, {
+            m: cost.memory_kib,
+            t: cost.passes,
+            p: cost.lanes,
+            dkLen: KEY_SIZE,
+            asyncTick: E2E_KDF_TICK,
+        }));
+        return await subtle().importKey(
+            "raw", derived, {name: "AES-GCM"}, false, ["encrypt", "decrypt"]
+        );
+    } catch(error) {
+        // The cost and the salt are checked: what is left is the memory
+        throw new Error(
+            `e2e: cannot derive the key of the passphrase (${cost.memory_kib} KiB of memory): ${error.message}`
+        );
+    } finally {
+        wipe(password);
+        wipe(derived);
+    }
 }
 
 function wrap_aad(key_id)
@@ -509,11 +596,11 @@ function same_bytes(a, b)
     return diff === 0;
 }
 
-async function wrap_raw_key(raw_key, key_id, passphrase, iterations)
+async function wrap_raw_key(raw_key, key_id, passphrase, cost)
 {
     const salt = random_bytes(SALT_SIZE);
     const nonce = random_bytes(NONCE_SIZE);
-    const wrapping_key = await derive_wrapping_key(passphrase, salt, iterations);
+    const wrapping_key = await derive_wrapping_key(passphrase, salt, cost);
     const wrapped = new Uint8Array(await subtle().encrypt(
         {name: "AES-GCM", iv: nonce, additionalData: wrap_aad(key_id)},
         wrapping_key,
@@ -522,7 +609,9 @@ async function wrap_raw_key(raw_key, key_id, passphrase, iterations)
     return {
         e2e: E2E_VERSION,
         kdf: E2E_KDF,
-        iterations: iterations,
+        memory_kib: cost.memory_kib,
+        passes: cost.passes,
+        lanes: cost.lanes,
         salt: bytes_to_base64(salt),
         key_id: key_id,
         wrapped_key: `${bytes_to_base64(nonce)}:${bytes_to_base64(wrapped)}`,
@@ -539,7 +628,7 @@ async function unwrap_raw_key(descriptor, passphrase)
         throw new Error("e2e: not a key descriptor");
     }
     check_passphrase(passphrase);
-    check_iterations(descriptor.iterations);
+    check_cost(descriptor);
 
     const parts = descriptor.wrapped_key.split(":");
     let salt;
@@ -553,10 +642,10 @@ async function unwrap_raw_key(descriptor, passphrase)
         // The characters of base64, and not base64
         throw new Error("e2e: not a key descriptor");
     }
-    if(nonce.length !== NONCE_SIZE || salt.length === 0) {
+    if(nonce.length !== NONCE_SIZE || salt.length !== SALT_SIZE) {
         throw new Error("e2e: not a key descriptor");
     }
-    const wrapping_key = await derive_wrapping_key(passphrase, salt, descriptor.iterations);
+    const wrapping_key = await derive_wrapping_key(passphrase, salt, descriptor);
     let raw_key;
     try {
         raw_key = new Uint8Array(await subtle().decrypt(
@@ -620,7 +709,8 @@ function e2e_is_key_descriptor(descriptor)
     }
     if(typeof descriptor.salt !== "string" || typeof descriptor.key_id !== "string" ||
             typeof descriptor.wrapped_key !== "string" ||
-            !Number.isInteger(descriptor.iterations)) {
+            !Number.isInteger(descriptor.memory_kib) ||
+            !Number.isInteger(descriptor.passes) || !Number.isInteger(descriptor.lanes)) {
         return false;
     }
     return /^[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/.test(descriptor.wrapped_key) &&
@@ -637,7 +727,8 @@ function e2e_is_key_descriptor(descriptor)
  *  `descriptor`: plain JSON with no secret in clear, to store (the node of
  *  the user). `key`: what e2e_encrypt() and e2e_decrypt() take; keep it in
  *  memory, never in a kw nor in the storage of the browser.
- *  `options.iterations`: of PBKDF2, default 600000.
+ *  `options`: another cost of Argon2id, {memory_kib, passes}. Default
+ *  65536 (64 MiB) and 3; from 19456 to 262144, and from 2 to 10.
  *
  *  It rejects a passphrase of fewer than E2E_MIN_PASSPHRASE_LENGTH (12)
  *  characters: who has the descriptor tries passphrases offline.
@@ -645,13 +736,12 @@ function e2e_is_key_descriptor(descriptor)
 async function e2e_create_key(passphrase, options)
 {
     check_new_passphrase(passphrase);
-    const iterations = (options && options.iterations) || E2E_DEFAULT_ITERATIONS;
-    check_iterations(iterations);
+    const cost = cost_of_new(options, null);
 
     const raw_key = random_bytes(KEY_SIZE);
     try {
         const key_id = await key_id_of(raw_key);
-        const descriptor = await wrap_raw_key(raw_key, key_id, passphrase, iterations);
+        const descriptor = await wrap_raw_key(raw_key, key_id, passphrase, cost);
         const key = await make_key(raw_key, key_id);
         return {descriptor: descriptor, key: key};
     } finally {
@@ -689,9 +779,9 @@ async function e2e_open_key(descriptor, passphrase)
  *  has E2E_MIN_PASSPHRASE_LENGTH (12) characters at least; the old one is
  *  taken as it is.
  *
- *  The new descriptor has the cost of today (600000 iterations) at least:
- *  one made with a lower cost goes up, and a higher one stays.
- *  `options.iterations` sets another cost.
+ *  The new descriptor has the default cost at least: one made with a lower
+ *  cost goes up, and a higher one stays. `options` sets another cost, as in
+ *  e2e_create_key().
  ***************************************************************************/
 async function e2e_change_passphrase(descriptor, passphrase, new_passphrase, options)
 {
@@ -699,13 +789,11 @@ async function e2e_change_passphrase(descriptor, passphrase, new_passphrase, opt
         throw new Error("e2e: not a key descriptor");
     }
     check_new_passphrase(new_passphrase);
-    const iterations = (options && options.iterations) ||
-        Math.max(descriptor.iterations, E2E_DEFAULT_ITERATIONS);
-    check_iterations(iterations);
+    const cost = cost_of_new(options, descriptor);
 
     const raw_key = await unwrap_raw_key(descriptor, passphrase);
     try {
-        return await wrap_raw_key(raw_key, descriptor.key_id, new_passphrase, iterations);
+        return await wrap_raw_key(raw_key, descriptor.key_id, new_passphrase, cost);
     } finally {
         wipe(raw_key);
     }

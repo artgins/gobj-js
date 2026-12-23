@@ -32,8 +32,14 @@ import {
 } from "../src/e2e.js";
 import { treedb_get_field_desc } from "../src/lib_treedb.js";
 
-/*  The least the module takes: the tests do not wait for 600000  */
-const FAST = {iterations: 100000};
+/*  The least the module takes: the tests do not wait for the default  */
+const FAST = {memory_kib: 19456, passes: 2};
+
+/*  The cost of a descriptor  */
+function cost_of(descriptor)
+{
+    return [descriptor.memory_kib, descriptor.passes, descriptor.lanes];
+}
 
 /*  A passphrase the module takes for a new key, and the place of a value  */
 const PASS = "correct horse battery";
@@ -76,10 +82,10 @@ describe("the key of a user", () => {
 
         expect(e2e_is_key_descriptor(descriptor)).toBe(true);
         expect(Object.keys(descriptor).sort()).toEqual(
-            ["e2e", "iterations", "kdf", "key_id", "salt", "wrapped_key"]
+            ["e2e", "kdf", "key_id", "lanes", "memory_kib", "passes", "salt", "wrapped_key"]
         );
-        expect(descriptor.kdf).toBe("PBKDF2-SHA256");
-        expect(descriptor.iterations).toBe(100000);
+        expect(descriptor.kdf).toBe("Argon2id");
+        expect(cost_of(descriptor)).toEqual([19456, 2, 4]);
         expect(descriptor.key_id).toMatch(/^[0-9a-f]{8}$/);
         // Plain JSON: it goes in a kw and in a node as it is
         expect(JSON.parse(JSON.stringify(descriptor))).toEqual(descriptor);
@@ -89,9 +95,62 @@ describe("the key of a user", () => {
         await expect(globalThis.crypto.subtle.exportKey("raw", key.crypto_key)).rejects.toThrow();
     });
 
-    test("the default cost is 600000 iterations", async () => {
+    test("the default cost is 64 MiB, 3 passes and 4 lanes (RFC 9106)", async () => {
         const {descriptor} = await e2e_create_key("a passphrase");
-        expect(descriptor.iterations).toBe(600000);
+        expect(cost_of(descriptor)).toEqual([65536, 3, 4]);
+    });
+
+    test("it is Argon2id: a descriptor and a value made with other code open", async () => {
+        // Made with argon2-cffi (the reference code in C) and `cryptography`,
+        // both of Python: the data key is the bytes 0 to 31, the salt 16 to 31
+        const descriptor = {
+            e2e: 1,
+            kdf: "Argon2id",
+            memory_kib: 65536,
+            passes: 3,
+            lanes: 4,
+            salt: "EBESExQVFhcYGRobHB0eHw==",
+            key_id: "630dcd29",
+            wrapped_key: "AAECAwQFBgcICQoL:fSPJr4dL7y1mMmTnwarDZ2GhjjSb9O2OSzO7g6lQ4sQaQ8x/BGVE1EeCZyuMzt8K",
+        };
+        const key = await e2e_open_key(descriptor, "contrase\u00f1a de caf\u00e9");
+        expect(await e2e_decrypt(
+            key,
+            "e2e:1:630dcd29:AAECAwQFBgcICQoL:KmOyfuWSq2/lYfj/2YwKTeC541Htsf+mmZWqJ4TzhXHp3AVh",
+            CTX
+        )).toBe("made with other code");
+    });
+
+    test("the derivation goes behind the timers and the messages of the page", async () => {
+        // With scheduler.yield() and the normal priority, what goes on after
+        // the yield passes before every timer and every websocket message
+        const asked = [];
+        globalThis.scheduler = {
+            postTask: (work, options) => {
+                asked.push(options.priority);
+                return Promise.resolve().then(work);
+            },
+        };
+        try {
+            const {descriptor} = await e2e_create_key(PASS, FAST);
+            await e2e_open_key(descriptor, PASS);
+        } finally {
+            delete globalThis.scheduler;
+        }
+        expect(asked).toEqual(["background", "background"]);
+    });
+
+    test("the page has its turn while the key is derived", async () => {
+        let turns = 0;
+        const timer = setInterval(() => {
+            turns++;
+        }, 1);
+        try {
+            await e2e_create_key(PASS);
+        } finally {
+            clearInterval(timer);
+        }
+        expect(turns).toBeGreaterThan(2);
     });
 
     test("the passphrase opens the descriptor, on any device", async () => {
@@ -125,13 +184,25 @@ describe("the key of a user", () => {
         expect(e2e_is_key_descriptor({})).toBe(false);
         expect(e2e_is_key_descriptor({e2e: 2})).toBe(false);
         await expect(e2e_open_key({}, "x")).rejects.toThrow("e2e: not a key descriptor");
-        await expect(e2e_create_key(PASS, {iterations: 1000})).rejects.toThrow("iterations");
+        await expect(e2e_create_key(PASS, {memory_kib: 1024})).rejects.toThrow("e2e: memory_kib out of range");
+        await expect(e2e_create_key(PASS, {passes: 1})).rejects.toThrow("e2e: passes out of range");
+        await expect(e2e_create_key(PASS, {passes: 2.5})).rejects.toThrow("e2e: passes out of range");
         await expect(e2e_create_key("", FAST)).rejects.toThrow("passphrase");
         await expect(e2e_create_key(1234, FAST)).rejects.toThrow("passphrase");
 
         const {descriptor} = await e2e_create_key(PASS, FAST);
-        // A descriptor from the backend cannot ask for a cost that hangs the browser
-        await expect(e2e_open_key({...descriptor, iterations: 2000000000}, PASS)).rejects.toThrow("iterations");
+        // A descriptor from the backend cannot ask for all the memory of the device
+        await expect(e2e_open_key({...descriptor, memory_kib: 4194304}, PASS)).rejects.toThrow("memory_kib");
+        await expect(e2e_open_key({...descriptor, passes: 1000000}, PASS)).rejects.toThrow("passes");
+        await expect(e2e_open_key({...descriptor, lanes: 0}, PASS)).rejects.toThrow("lanes");
+        await expect(e2e_open_key({...descriptor, lanes: 17}, PASS)).rejects.toThrow("lanes");
+        // Nor make a new one cheaper: another cost is another key
+        await expect(e2e_open_key({...descriptor, passes: 3}, PASS)).rejects.toThrow("e2e: wrong passphrase");
+        // Another way to derive the key is not one of this module
+        const {memory_kib, passes, lanes, ...rest} = descriptor;
+        expect(e2e_is_key_descriptor({...rest, kdf: "PBKDF2-SHA256", iterations: 600000})).toBe(false);
+        expect(e2e_is_key_descriptor({...rest, memory_kib, passes})).toBe(false);
+        expect(e2e_is_key_descriptor({...rest, memory_kib, passes, lanes})).toBe(true);
     });
 
     test("a new passphrase is long: who has the descriptor tries passphrases offline", async () => {
@@ -154,6 +225,7 @@ describe("the key of a user", () => {
         await expect(e2e_change_passphrase({}, PASS, PASS)).rejects.toThrow("e2e: not a key descriptor");
         // The characters of base64, and not base64
         await expect(e2e_open_key({...descriptor, salt: "=a=a"}, PASS)).rejects.toThrow("e2e: not a key descriptor");
+        await expect(e2e_open_key({...descriptor, salt: "AAAA"}, PASS)).rejects.toThrow("e2e: not a key descriptor");
         await expect(e2e_open_key({...descriptor, wrapped_key: "a:b"}, PASS)).rejects.toThrow("e2e: not a key descriptor");
         await expect(e2e_open_key({...descriptor, wrapped_key: "AAAA:AAAA"}, PASS))
             .rejects.toThrow("e2e: not a key descriptor");
@@ -197,19 +269,19 @@ describe("the key of a user", () => {
 
     test("a new passphrase takes the cost of today: a lower one goes up, a higher one stays", async () => {
         const {descriptor} = await e2e_create_key(PASS, FAST);
-        expect(descriptor.iterations).toBe(100000);
+        expect(cost_of(descriptor)).toEqual([19456, 2, 4]);
 
         const raised = await e2e_change_passphrase(descriptor, PASS, "the new one of them");
-        expect(raised.iterations).toBe(600000);
+        expect(cost_of(raised)).toEqual([65536, 3, 4]);
         expect((await e2e_open_key(raised, "the new one of them")).key_id).toBe(descriptor.key_id);
 
-        const higher = await e2e_change_passphrase(raised, "the new one of them", PASS, {iterations: 700000});
-        expect(higher.iterations).toBe(700000);
-        expect((await e2e_change_passphrase(higher, PASS, "the new one of them")).iterations).toBe(700000);
+        const higher = await e2e_change_passphrase(raised, "the new one of them", PASS, {memory_kib: 70000, passes: 4});
+        expect(cost_of(higher)).toEqual([70000, 4, 4]);
+        expect(cost_of(await e2e_change_passphrase(higher, PASS, "the new one of them"))).toEqual([70000, 4, 4]);
 
         // A cost that the caller says is the one it gets
-        expect((await e2e_change_passphrase(raised, "the new one of them", PASS, FAST)).iterations).toBe(100000);
-    });
+        expect(cost_of(await e2e_change_passphrase(raised, "the new one of them", PASS, FAST))).toEqual([19456, 2, 4]);
+    }, 30000);  // ten derivations, some at the full cost
 });
 
 

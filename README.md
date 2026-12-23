@@ -1300,9 +1300,9 @@ const descriptor2 = await e2e_change_passphrase(
 
 | Function | What it does |
 |---|---|
-| `e2e_create_key(passphrase, {iterations})` | Makes a random data key of 256 bits and wraps it with the passphrase (PBKDF2-HMAC-SHA256, 600 000 iterations by default). Resolves `{descriptor, key}`. Rejects a passphrase of fewer than 12 characters (`E2E_MIN_PASSPHRASE_LENGTH`): `"e2e: a new passphrase has 12 characters at least"` |
+| `e2e_create_key(passphrase, {memory_kib, passes})` | Makes a random data key of 256 bits and wraps it with the passphrase (Argon2id: 65536 KiB of memory, 3 passes and 4 lanes by default; from 19456 to 262144 KiB and from 2 to 10 passes). Resolves `{descriptor, key}`. Rejects a passphrase of fewer than 12 characters (`E2E_MIN_PASSPHRASE_LENGTH`): `"e2e: a new passphrase has 12 characters at least"` |
 | `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"`, and with `"e2e: not a key descriptor"` for what is not one. The passphrase may have any length |
-| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. The new passphrase has 12 characters at least. The new descriptor has 600 000 iterations at least: a lower cost goes up, a higher one stays, and a fourth parameter `{iterations}` sets another |
+| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. The new passphrase has 12 characters at least. The new descriptor has the default cost at least: a lower cost goes up, a higher one stays, and a fourth parameter `{memory_kib, passes}` sets another |
 | `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""`. The context is required: an empty one rejects with `"e2e: a context is a string that is not empty..."` |
 | `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed. The context is required, as in `e2e_encrypt()` |
 | `e2e_is_value(value)`, `e2e_value_key_id(value)`, `e2e_is_key_descriptor(descriptor)` | The shapes, with no key |
@@ -1318,10 +1318,23 @@ Rules:
   exists. Nobody else has the key. Say it to the user before the first value.
 - **Ask for a long passphrase, of several words.** The descriptor is all that
   an offline attack needs: who has it (the platform, each backup of it) tries
-  passphrases at its own speed, with no server in between. PBKDF2 makes each
-  try cost 600 000 hashes, which stops nothing but a short passphrase. The
-  module refuses a new one of fewer than 12 characters, and that is a floor,
-  not a measure of strength.
+  passphrases at its own speed, with no server in between. Argon2id makes
+  each try fill 64 MiB of memory three times, so a graphics card tries few at
+  once. That makes a good passphrase much more expensive to find, and it does
+  not save one that is in a list. The module refuses a new one of fewer than
+  12 characters, and that is a floor, not a measure of strength.
+- **A passphrase takes its time: show a mark of work in progress.**
+  `e2e_create_key()` and `e2e_open_key()` derive a key once (some 0.5 s in a
+  computer, 2 to 3 s in a slow phone), and `e2e_change_passphrase()` twice.
+  The page goes on: the derivation gives its turn to the drawing, the timers
+  and the websocket. Open the key once for a session and keep it in memory:
+  `e2e_encrypt()` and `e2e_decrypt()` do not derive anything. Give a lower
+  cost only for a device that has not the memory:
+
+  ```javascript
+  // The least that the module takes: 19 MiB, 2 passes
+  const {descriptor, key} = await e2e_create_key(passphrase, {memory_kib: 19456, passes: 2});
+  ```
 - **The passphrase is hashed in its Unicode form NFC**, so the same letters
   open the descriptor on every device: `"caf\u00e9"` and `"cafe\u0301"` are the
   same passphrase. The length is counted in that form too.
@@ -1435,8 +1448,9 @@ gives. The key of a user alone, with no sharing, has not this limit.
 `e2e_open_identity()` checks the pair, so a user never works with a public
 key that is not its own.
 
-ML-KEM is not in WebCrypto: it comes from `@noble/post-quantum` (MIT), built
-into `dist/` (about 8 kB more, gzipped). X25519 is of WebCrypto: Chrome 133,
+ML-KEM and Argon2id are not in WebCrypto: they come from
+`@noble/post-quantum` and `@noble/hashes` (both MIT), built into `dist/`
+(about 15 kB more, gzipped). X25519 is of WebCrypto: Chrome 133,
 Firefox 130, Safari 17, Node 22.
 
 ---
