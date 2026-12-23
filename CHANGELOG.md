@@ -60,7 +60,8 @@ The key of the end user: values that only their owner reads. It is not in
   key of that fingerprint) and `e2e_shared_key_fingerprint()` (do we have the
   same key). A share with no check of the fingerprints protects from who
   reads the store, and not from the platform: the README says what an
-  application must show.
+  application must show. And nothing of this module protects from who can
+  change the JavaScript that the user loads: the README says that limit too.
   **Two new libraries are built into `dist/`**: `@noble/post-quantum` 0.8.1
   (ML-KEM-768) and `@noble/hashes` 2.5.1 (Argon2id), both MIT; the minified
   bundle grows from 180 kB to 245 kB (15 kB more, gzipped). See `THIRD-PARTY-NOTICES`. It needs X25519 in WebCrypto: Chrome

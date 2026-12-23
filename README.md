@@ -1427,6 +1427,15 @@ to the others and write the new values with it: what the user already read
 stays read. Where the application keeps the public keys and the wraps is its
 own choice.
 
+**Who serves the JavaScript can read the values.** The browser loads this
+module, and the page that asks for the passphrase, from the web server of the
+platform. Who can change that bundle can serve one that sends the passphrase.
+So these functions protect from who reads the store: a disk, a backup, an
+operator that looks at the data. They do not protect from who publishes the
+SPA. No function of a page can remove this limit, because the page is what
+would be changed. Say it to the users of the application, and give the right
+to publish the SPA to few people.
+
 **The platform carries the public keys and the wraps, so it can change
 them.** This is the limit of sharing, and no function can remove it, because
 the module does not know who Bob is:
@@ -1444,7 +1453,8 @@ the module does not know who Bob is:
 A share with no check of the fingerprints protects from who reads the store
 (a disk, a backup, an operator that looks at the data), and not from a
 platform that changes what it serves. Say which of the two the application
-gives. The key of a user alone, with no sharing, has not this limit.
+gives. The key of a user alone, with no sharing, has not this limit, but it
+has the one above, of who serves the JavaScript.
 `e2e_open_identity()` checks the pair, so a user never works with a public
 key that is not its own.
 

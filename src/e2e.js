@@ -109,6 +109,10 @@
  *      store, and not from the platform. The key of a user alone (no
  *      sharing) has not this limit.
  *
+ *      And who serves the JavaScript can change it, and take the
+ *      passphrase when it is typed. Nothing here protects from that: it
+ *      is encryption for what is STORED (see the README).
+ *
  *      Promises
  *      --------
  *      WebCrypto is asynchronous: every function that encrypts returns a
