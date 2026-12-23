@@ -7,10 +7,10 @@ life between SDK releases. Rule set on 2026-08-28; before it the line had
 drifted to 7.13.x while the SDK was at 7.16.2, which told a consumer nothing
 about which SDK it was built against.
 
-## Unreleased (end-to-end encrypted values)
+## 7.36.0 (2026-12-23)
 
-The key of the end user: values that only their owner reads. It is not in
-7.34.2: it goes in the first version after it.
+The key of the end user: values that only their owner reads. The number goes
+from 7.34.2 to 7.36.0, the SDK that keeps those values.
 
 - **New `e2e.js`: end-to-end encrypted values.** A column of a treedb flagged
   `e2e` holds a value that the client encrypts and the backend keeps as a
@@ -43,7 +43,7 @@ The key of the end user: values that only their owner reads. It is not in
   today: a descriptor of a lower cost goes up. Every rejection is an
   `Error` whose message starts with `e2e:`. It needs WebCrypto: `https` or
   `localhost` in a browser, Node 22 or later. The C side accepts the flag
-  after SDK 7.35.0: an older SDK refuses a schema that uses it. Test:
+  since SDK 7.36.0: an older SDK refuses a schema that uses it. Test:
   `tests/e2e.test.js`.
 - **Sharing with another user, post-quantum.** A value that several users
   read is encrypted with a shared key (`e2e_create_shared_key()`), which is

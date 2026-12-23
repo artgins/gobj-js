@@ -1259,7 +1259,7 @@ and has no key: it refuses a plain value in such a column, and it cannot
 filter, sort nor check what is inside. The value is a string,
 `e2e:1:<key id>:<nonce>:<ciphertext>`.
 
-The column, in the schema of the treedb (an SDK after 7.35.0):
+The column, in the schema of the treedb (SDK 7.36.0 or later):
 
 ```c
 'secret': {
