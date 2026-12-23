@@ -40,6 +40,20 @@
  *      A LOST PASSPHRASE IS LOST DATA, when no other descriptor of the
  *      data key exists. Nobody else has the key: that is the point.
  *
+ *      The descriptor is all that an OFFLINE attack needs: who has it
+ *      (the platform, each backup of it) tries passphrases at its own
+ *      speed, with no server in between. PBKDF2 makes each try cost
+ *      600000 hashes, which stops nothing but a short passphrase. So a
+ *      NEW passphrase has E2E_MIN_PASSPHRASE_LENGTH characters at least,
+ *      and the application should ask for several words.
+ *
+ *      A value is bound to its CONTEXT, the place where it lives
+ *      ("<topic>^<id>^<column>"): the backend cannot move it to another
+ *      place. It is not bound to its time: the backend keeps the old
+ *      values of a place and can give one back, and it decrypts. An
+ *      application that must know the newest one puts a counter or a
+ *      date INSIDE the text.
+ *
  *      The values and the descriptors are symmetric, with keys of 256
  *      bits, so a quantum computer does not break them (see
  *      DESIGN-encryption-at-rest.md §3 in timeranger2).
@@ -66,6 +80,23 @@
  *      a user out, make a new shared key, give it to the others, and
  *      write the new values with it: what the user already read stays
  *      read.
+ *
+ *      THE BACKEND CARRIES THE PUBLIC KEYS AND THE WRAPS, SO IT CAN
+ *      CHANGE THEM. A backend that gives Alice a public key of its own
+ *      in the place of Bob's gets the shared key. A backend that wraps a
+ *      key of its own for the public key of Bob makes Bob write with a
+ *      key the backend has. This module cannot stop either: it does not
+ *      know who Bob is. It gives two fingerprints that the users compare
+ *      by a channel that is not the backend:
+ *
+ *          e2e_public_key_fingerprint(public_key)     whose key is this
+ *          e2e_shared_key_fingerprint(shared_key)     is it the same key
+ *
+ *      e2e_share_key() takes the fingerprint that the other user said
+ *      and wraps only for the public key of that fingerprint. A share
+ *      with no check of the fingerprints protects from who reads the
+ *      store, and not from the platform. The key of a user alone (no
+ *      sharing) has not this limit.
  *
  *      Promises
  *      --------
@@ -102,6 +133,8 @@ const E2E_KDF = "PBKDF2-SHA256";
 const E2E_DEFAULT_ITERATIONS = 600000;
 const E2E_MIN_ITERATIONS = 100000;
 const E2E_MAX_ITERATIONS = 10000000;
+const E2E_MIN_PASSPHRASE_LENGTH = 12;   // of a NEW passphrase, in characters
+const FINGERPRINT_SIZE = 16;            // bytes: 32 hex digits, in groups of 4
 const NONCE_SIZE = 12;
 const SALT_SIZE = 16;
 const KEY_SIZE = 32;
@@ -172,6 +205,67 @@ function check_passphrase(passphrase)
     }
 }
 
+/*
+ *  A NEW passphrase: the descriptor it makes can be attacked offline, so a
+ *  short one is refused. The passphrase of a descriptor that exists is
+ *  taken as it is (check_passphrase()).
+ */
+function check_new_passphrase(passphrase)
+{
+    check_passphrase(passphrase);
+    if(Array.from(passphrase).length < E2E_MIN_PASSPHRASE_LENGTH) {
+        throw new Error(
+            `e2e: a new passphrase has ${E2E_MIN_PASSPHRASE_LENGTH} characters at least`
+        );
+    }
+}
+
+/*
+ *  The context of a value: the name of the place where it lives. Not
+ *  optional: a value with no context could be put in any other place of
+ *  the same key.
+ */
+function check_context(context)
+{
+    if(typeof context !== "string" || context.length === 0) {
+        throw new Error(
+            "e2e: a context is a string that is not empty, the place of the value (<topic>^<id>^<column>)"
+        );
+    }
+}
+
+/*
+ *  A fingerprint for the eyes: the first FINGERPRINT_SIZE bytes of the
+ *  SHA-256 of a label and the data, in hex, in groups of 4 digits.
+ */
+async function fingerprint_of(label, ...parts)
+{
+    const digest = new Uint8Array(
+        await subtle().digest("SHA-256", concat_bytes(text_bytes(label), ...parts))
+    );
+    const groups = [];
+    for(let i = 0; i < FINGERPRINT_SIZE; i += 2) {
+        groups.push(
+            digest[i].toString(16).padStart(2, "0") + digest[i + 1].toString(16).padStart(2, "0")
+        );
+    }
+    return groups.join(" ");
+}
+
+/*
+ *  Two fingerprints as a person writes them are the same one: the blanks
+ *  and the case do not count
+ */
+function same_fingerprint(a, b)
+{
+    if(typeof a !== "string" || typeof b !== "string") {
+        return false;
+    }
+    const digits_a = a.replace(/\s+/g, "").toLowerCase();
+    const digits_b = b.replace(/\s+/g, "").toLowerCase();
+    return digits_a.length === 2*FINGERPRINT_SIZE && digits_a === digits_b;
+}
+
 function check_iterations(iterations)
 {
     if(!Number.isInteger(iterations) ||
@@ -206,7 +300,7 @@ function wrap_aad(key_id)
 
 function value_aad(key_id, context)
 {
-    return text_bytes(`e2e:${E2E_VERSION}:${key_id}:${context || ""}`);
+    return text_bytes(`e2e:${E2E_VERSION}:${key_id}:${context}`);
 }
 
 /*
@@ -307,6 +401,54 @@ async function share_info(key_id, x25519_ephemeral, mlkem_ciphertext, recipient_
     return new Uint8Array(await subtle().digest("SHA-256", transcript));
 }
 
+/*
+ *  Is the private key (its two parts) the one of the public key? Asked to
+ *  the keys themselves: an exchange made for the public key must give the
+ *  private key the same secret, in X25519 and in ML-KEM-768.
+ */
+async function is_key_pair(public_key, x25519_private, mlkem_secret)
+{
+    let ours = null;
+    let theirs = null;
+    let mlkem = null;
+    let opened = null;
+    try {
+        const x25519_public = await subtle().importKey(
+            "raw", base64_to_bytes(public_key.x25519), {name: "X25519"}, false, []
+        );
+        const probe = await subtle().generateKey({name: "X25519"}, false, ["deriveBits"]);
+        ours = new Uint8Array(await subtle().deriveBits(
+            {name: "X25519", public: probe.publicKey}, x25519_private, 256
+        ));
+        theirs = new Uint8Array(await subtle().deriveBits(
+            {name: "X25519", public: x25519_public}, probe.privateKey, 256
+        ));
+        mlkem = ml_kem768.encapsulate(base64_to_bytes(public_key.mlkem768));
+        opened = ml_kem768.decapsulate(mlkem.cipherText, mlkem_secret);
+        return same_bytes(ours, theirs) && same_bytes(mlkem.sharedSecret, opened);
+    } catch(error) {
+        // Bytes that are not a key
+        return false;
+    } finally {
+        wipe(ours);
+        wipe(theirs);
+        wipe(mlkem && mlkem.sharedSecret);
+        wipe(opened);
+    }
+}
+
+function same_bytes(a, b)
+{
+    if(!a || !b || a.length !== b.length) {
+        return false;
+    }
+    let diff = 0;
+    for(let i = 0; i < a.length; i++) {
+        diff |= a[i] ^ b[i];
+    }
+    return diff === 0;
+}
+
 async function wrap_raw_key(raw_key, key_id, passphrase, iterations)
 {
     const salt = random_bytes(SALT_SIZE);
@@ -340,19 +482,31 @@ async function unwrap_raw_key(descriptor, passphrase)
     check_iterations(descriptor.iterations);
 
     const parts = descriptor.wrapped_key.split(":");
-    const wrapping_key = await derive_wrapping_key(
-        passphrase, base64_to_bytes(descriptor.salt), descriptor.iterations
-    );
+    let salt;
+    let nonce;
+    let wrapped;
+    try {
+        salt = base64_to_bytes(descriptor.salt);
+        nonce = base64_to_bytes(parts[0]);
+        wrapped = base64_to_bytes(parts[1]);
+    } catch(error) {
+        // The characters of base64, and not base64
+        throw new Error("e2e: not a key descriptor");
+    }
+    if(nonce.length !== NONCE_SIZE || salt.length === 0) {
+        throw new Error("e2e: not a key descriptor");
+    }
+    const wrapping_key = await derive_wrapping_key(passphrase, salt, descriptor.iterations);
     let raw_key;
     try {
         raw_key = new Uint8Array(await subtle().decrypt(
             {
                 name: "AES-GCM",
-                iv: base64_to_bytes(parts[0]),
+                iv: nonce,
                 additionalData: wrap_aad(descriptor.key_id),
             },
             wrapping_key,
-            base64_to_bytes(parts[1])
+            wrapped
         ));
     } catch(error) {
         // The tag does not verify: another passphrase, or a changed descriptor
@@ -418,16 +572,19 @@ function e2e_is_key_descriptor(descriptor)
  *  Make the key of a user: a new random data key, wrapped by the
  *  passphrase.
  *
- *      const {descriptor, key} = await e2e_create_key("correct horse battery");
+ *      const {descriptor, key} = await e2e_create_key("correct horse battery staple");
  *
  *  `descriptor`: plain JSON with no secret in clear, to store (the node of
  *  the user). `key`: what e2e_encrypt() and e2e_decrypt() take; keep it in
  *  memory, never in a kw nor in the storage of the browser.
  *  `options.iterations`: of PBKDF2, default 600000.
+ *
+ *  It rejects a passphrase of fewer than E2E_MIN_PASSPHRASE_LENGTH (12)
+ *  characters: who has the descriptor tries passphrases offline.
  ***************************************************************************/
 async function e2e_create_key(passphrase, options)
 {
-    check_passphrase(passphrase);
+    check_new_passphrase(passphrase);
     const iterations = (options && options.iterations) || E2E_DEFAULT_ITERATIONS;
     check_iterations(iterations);
 
@@ -468,11 +625,16 @@ async function e2e_open_key(descriptor, passphrase)
  *      const new_descriptor = await e2e_change_passphrase(descriptor, old_one, new_one);
  *
  *  Store the new descriptor in the place of the old one to change the
- *  passphrase. Keep both to have a recovery passphrase.
+ *  passphrase. Keep both to have a recovery passphrase. The new passphrase
+ *  has E2E_MIN_PASSPHRASE_LENGTH (12) characters at least; the old one is
+ *  taken as it is.
  ***************************************************************************/
 async function e2e_change_passphrase(descriptor, passphrase, new_passphrase, options)
 {
-    check_passphrase(new_passphrase);
+    if(!e2e_is_key_descriptor(descriptor)) {
+        throw new Error("e2e: not a key descriptor");
+    }
+    check_new_passphrase(new_passphrase);
     const iterations = (options && options.iterations) || descriptor.iterations;
     check_iterations(iterations);
 
@@ -489,10 +651,11 @@ async function e2e_change_passphrase(descriptor, passphrase, new_passphrase, opt
  *
  *      const value = await e2e_encrypt(key, "my private note", "notes^n1^secret");
  *
- *  `context`: optional, a string that names where the value lives, usually
+ *  `context`: a string that names where the value lives, usually
  *  "<topic>^<id>^<column>". It is authenticated and not stored: a value
  *  moved by the backend to another place does not decrypt. The same
- *  context must be given to e2e_decrypt().
+ *  context must be given to e2e_decrypt(). It is not optional: an empty
+ *  one rejects ("e2e: a context is a string that is not empty...").
  *  An empty text gives "" (an `e2e` column with no value).
  ***************************************************************************/
 async function e2e_encrypt(key, text, context)
@@ -503,15 +666,22 @@ async function e2e_encrypt(key, text, context)
     if(typeof text !== "string") {
         throw new Error("e2e: only a string is encrypted (JSON.stringify the rest)");
     }
+    check_context(context);
     if(text.length === 0) {
         return "";
     }
     const nonce = random_bytes(NONCE_SIZE);
-    const ciphertext = new Uint8Array(await subtle().encrypt(
-        {name: "AES-GCM", iv: nonce, additionalData: value_aad(key.key_id, context)},
-        key.crypto_key,
-        text_bytes(text)
-    ));
+    let ciphertext;
+    try {
+        ciphertext = new Uint8Array(await subtle().encrypt(
+            {name: "AES-GCM", iv: nonce, additionalData: value_aad(key.key_id, context)},
+            key.crypto_key,
+            text_bytes(text)
+        ));
+    } catch(error) {
+        // What it holds is not a key of this module
+        throw new Error("e2e: not a key (e2e_create_key, e2e_open_key)");
+    }
     return `${E2E_PREFIX}${key.key_id}:${bytes_to_base64(nonce)}:${bytes_to_base64(ciphertext)}`;
 }
 
@@ -523,13 +693,18 @@ async function e2e_encrypt(key, text, context)
  *  "" gives "". It rejects when the value is not one of this code
  *  ("e2e: not an encrypted value"), was encrypted with another key
  *  ("e2e: the value is of another key"), or does not verify: another
- *  context, or changed bytes ("e2e: the value does not decrypt").
+ *  context, or changed bytes ("e2e: the value does not decrypt"). An
+ *  empty context rejects, as in e2e_encrypt().
+ *
+ *  A value that decrypts is a value that this key wrote for this place.
+ *  It can be an OLD one: the backend keeps them.
  ***************************************************************************/
 async function e2e_decrypt(key, value, context)
 {
     if(!key || !key.crypto_key || typeof key.key_id !== "string") {
         throw new Error("e2e: not a key (e2e_create_key, e2e_open_key)");
     }
+    check_context(context);
     if(value === "" || value === null || value === undefined) {
         return "";
     }
@@ -615,8 +790,11 @@ async function e2e_create_identity(key)
  *
  *      const identity = await e2e_open_identity(key, public_key, private_key);
  *
- *  It rejects when `private_key` is not of this key, or is not the
- *  private part of `public_key`.
+ *  It rejects when `private_key` is not of this key ("e2e: the private
+ *  key does not open with this key"), or is not the private part of
+ *  `public_key` ("e2e: the private key is not the one of this public
+ *  key"): the public key that the backend gives back for a user is
+ *  checked against what the user alone can open.
  ***************************************************************************/
 async function e2e_open_identity(key, public_key, private_key)
 {
@@ -633,14 +811,76 @@ async function e2e_open_identity(key, public_key, private_key)
     if(!mlkem_secret || typeof parts.x25519 !== "string") {
         throw new Error("e2e: not a private key");
     }
-    const x25519_private = await subtle().importKey(
-        "pkcs8", base64_to_bytes(parts.x25519), {name: "X25519"}, false, ["deriveBits"]
-    );
+    let x25519_private;
+    try {
+        x25519_private = await subtle().importKey(
+            "pkcs8", base64_to_bytes(parts.x25519), {name: "X25519"}, false, ["deriveBits"]
+        );
+    } catch(error) {
+        wipe(mlkem_secret);
+        throw new Error("e2e: not a private key");
+    }
+    if(!(await is_key_pair(public_key, x25519_private, mlkem_secret))) {
+        wipe(mlkem_secret);
+        throw new Error("e2e: the private key is not the one of this public key");
+    }
     return Object.freeze({
         public_key: Object.freeze({...public_key}),
         x25519_private: x25519_private,
         mlkem_secret: mlkem_secret,
     });
+}
+
+/***************************************************************************
+ *  The fingerprint of the public key of a user: what two users compare, by
+ *  a channel that is not the backend, to know that a public key is the one
+ *  of its user.
+ *
+ *      const fp = await e2e_public_key_fingerprint(public_key_of_bob);
+ *      // "3f9a 02c4 7e1b 55d0 9a6c e2f1 0b48 d7a3"
+ *
+ *  Bob reads his own (of the public key of his identity) to Alice, and
+ *  Alice gives it to e2e_share_key(). It rejects with "e2e: not a public
+ *  key".
+ ***************************************************************************/
+async function e2e_public_key_fingerprint(public_key)
+{
+    if(!e2e_is_public_key(public_key)) {
+        throw new Error("e2e: not a public key");
+    }
+    return fingerprint_of(
+        `e2e-identity:${E2E_VERSION}:`,
+        base64_to_bytes(public_key.x25519),
+        base64_to_bytes(public_key.mlkem768)
+    );
+}
+
+/***************************************************************************
+ *  The fingerprint of a shared key: the users that have it compare it, by
+ *  a channel that is not the backend, to know that they all have the SAME
+ *  key and that it is the one its maker made. Anybody with the public key
+ *  of a user can wrap a key for it, so a wrap that opens is not a wrap of
+ *  the right maker.
+ *
+ *      const fp = await e2e_shared_key_fingerprint(shared);
+ *
+ *  It says nothing of the key. It rejects with a key that is not a shared
+ *  one: the key of a user is never compared, it is of that user alone.
+ ***************************************************************************/
+async function e2e_shared_key_fingerprint(shared_key)
+{
+    if(!shared_key || !shared_key.crypto_key || shared_key.shareable !== true) {
+        throw new Error("e2e: only a shared key has a fingerprint (e2e_create_shared_key)");
+    }
+    let raw_key = null;
+    try {
+        raw_key = new Uint8Array(await subtle().exportKey("raw", shared_key.crypto_key));
+        return await fingerprint_of(`e2e-shared-key:${E2E_VERSION}:`, raw_key);
+    } catch(error) {
+        throw new Error("e2e: only a shared key has a fingerprint (e2e_create_shared_key)");
+    } finally {
+        wipe(raw_key);
+    }
 }
 
 /***************************************************************************
@@ -673,8 +913,20 @@ async function e2e_create_shared_key()
  *       "mlkem768": "<base64>", "wrapped_key": "<base64 nonce>:<base64 ciphertext>"}
  *  Only the private key of that user opens it. Only a shared key is
  *  wrapped: the key of a user is of that user alone.
+ *
+ *  `options.fingerprint`: the fingerprint of the public key of that user,
+ *  as the user read it (e2e_public_key_fingerprint() of its own public
+ *  key), by a channel that is not the backend:
+ *
+ *      const wrap = await e2e_share_key(shared, public_key_of_bob,
+ *          {fingerprint: "3f9a 02c4 7e1b 55d0 9a6c e2f1 0b48 d7a3"});
+ *
+ *  With it, the key is wrapped only for the public key of that
+ *  fingerprint: another one rejects with "e2e: the public key is not the
+ *  one of the fingerprint". Without it the key is wrapped for the public
+ *  key that the backend gave, whoever has its private part.
  ***************************************************************************/
-async function e2e_share_key(shared_key, recipient_public_key)
+async function e2e_share_key(shared_key, recipient_public_key, options)
 {
     if(!shared_key || !shared_key.crypto_key || shared_key.shareable !== true) {
         throw new Error("e2e: only a shared key is given to another user (e2e_create_shared_key)");
@@ -682,17 +934,34 @@ async function e2e_share_key(shared_key, recipient_public_key)
     if(!e2e_is_public_key(recipient_public_key)) {
         throw new Error("e2e: not a public key");
     }
+    if(options && options.fingerprint !== undefined && options.fingerprint !== null) {
+        const fingerprint = await e2e_public_key_fingerprint(recipient_public_key);
+        if(!same_fingerprint(options.fingerprint, fingerprint)) {
+            throw new Error("e2e: the public key is not the one of the fingerprint");
+        }
+    }
 
-    const recipient_x25519 = await subtle().importKey(
-        "raw", base64_to_bytes(recipient_public_key.x25519), {name: "X25519"}, false, []
-    );
-    const ephemeral = await subtle().generateKey({name: "X25519"}, true, ["deriveBits"]);
-    const ephemeral_public = new Uint8Array(await subtle().exportKey("raw", ephemeral.publicKey));
-    const x25519_secret = new Uint8Array(await subtle().deriveBits(
-        {name: "X25519", public: recipient_x25519}, ephemeral.privateKey, 256
-    ));
-    const mlkem = ml_kem768.encapsulate(base64_to_bytes(recipient_public_key.mlkem768));
-    const raw_key = new Uint8Array(await subtle().exportKey("raw", shared_key.crypto_key));
+    let ephemeral_public;
+    let x25519_secret;
+    let mlkem;
+    let raw_key;
+    try {
+        const recipient_x25519 = await subtle().importKey(
+            "raw", base64_to_bytes(recipient_public_key.x25519), {name: "X25519"}, false, []
+        );
+        const ephemeral = await subtle().generateKey({name: "X25519"}, true, ["deriveBits"]);
+        ephemeral_public = new Uint8Array(await subtle().exportKey("raw", ephemeral.publicKey));
+        x25519_secret = new Uint8Array(await subtle().deriveBits(
+            {name: "X25519", public: recipient_x25519}, ephemeral.privateKey, 256
+        ));
+        mlkem = ml_kem768.encapsulate(base64_to_bytes(recipient_public_key.mlkem768));
+        raw_key = new Uint8Array(await subtle().exportKey("raw", shared_key.crypto_key));
+    } catch(error) {
+        // The bytes have the size of a public key, and are not one (a point of low order)
+        wipe(x25519_secret);
+        wipe(mlkem && mlkem.sharedSecret);
+        throw new Error("e2e: the key cannot be wrapped for this public key");
+    }
 
     try {
         const wrapping_key = await derive_share_key(
@@ -783,7 +1052,10 @@ async function e2e_open_shared_key(wrap, identity)
 }
 
 export {
+    E2E_MIN_PASSPHRASE_LENGTH,
     e2e_is_public_key,
+    e2e_public_key_fingerprint,
+    e2e_shared_key_fingerprint,
     e2e_create_identity,
     e2e_open_identity,
     e2e_create_shared_key,

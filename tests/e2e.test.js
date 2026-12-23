@@ -21,6 +21,9 @@ import {
     e2e_encrypt,
     e2e_decrypt,
     e2e_is_public_key,
+    e2e_public_key_fingerprint,
+    e2e_shared_key_fingerprint,
+    E2E_MIN_PASSPHRASE_LENGTH,
     e2e_create_identity,
     e2e_open_identity,
     e2e_create_shared_key,
@@ -31,6 +34,10 @@ import { treedb_get_field_desc } from "../src/lib_treedb.js";
 
 /*  The least the module takes: the tests do not wait for 600000  */
 const FAST = {iterations: 100000};
+
+/*  A passphrase the module takes for a new key, and the place of a value  */
+const PASS = "correct horse battery";
+const CTX = "notes^n1^secret";
 
 
 describe("the shape of a value, as the backend checks it", () => {
@@ -93,8 +100,8 @@ describe("the key of a user", () => {
         const key2 = await e2e_open_key(stored, "correct horse battery");
 
         expect(key2.key_id).toBe(key.key_id);
-        const value = await e2e_encrypt(key, "written on one device");
-        expect(await e2e_decrypt(key2, value)).toBe("written on one device");
+        const value = await e2e_encrypt(key, "written on one device", CTX);
+        expect(await e2e_decrypt(key2, value, CTX)).toBe("written on one device");
     });
 
     test("another passphrase does not open it", async () => {
@@ -118,31 +125,57 @@ describe("the key of a user", () => {
         expect(e2e_is_key_descriptor({})).toBe(false);
         expect(e2e_is_key_descriptor({e2e: 2})).toBe(false);
         await expect(e2e_open_key({}, "x")).rejects.toThrow("e2e: not a key descriptor");
-        await expect(e2e_create_key("x", {iterations: 1000})).rejects.toThrow("iterations");
+        await expect(e2e_create_key(PASS, {iterations: 1000})).rejects.toThrow("iterations");
         await expect(e2e_create_key("", FAST)).rejects.toThrow("passphrase");
         await expect(e2e_create_key(1234, FAST)).rejects.toThrow("passphrase");
 
-        const {descriptor} = await e2e_create_key("x", FAST);
+        const {descriptor} = await e2e_create_key(PASS, FAST);
         // A descriptor from the backend cannot ask for a cost that hangs the browser
-        await expect(e2e_open_key({...descriptor, iterations: 2000000000}, "x")).rejects.toThrow("iterations");
+        await expect(e2e_open_key({...descriptor, iterations: 2000000000}, PASS)).rejects.toThrow("iterations");
+    });
+
+    test("a new passphrase is long: who has the descriptor tries passphrases offline", async () => {
+        expect(E2E_MIN_PASSPHRASE_LENGTH).toBe(12);
+        await expect(e2e_create_key("x", FAST)).rejects.toThrow("e2e: a new passphrase has 12 characters at least");
+        await expect(e2e_create_key("eleven char", FAST)).rejects.toThrow("12 characters");
+        // Characters, not UTF-16 units: six emoji are six
+        await expect(e2e_create_key("\u{1F600}".repeat(6), FAST)).rejects.toThrow("12 characters");
+        const {descriptor} = await e2e_create_key("twelve chars", FAST);
+        expect(e2e_is_key_descriptor(descriptor)).toBe(true);
+
+        await expect(e2e_change_passphrase(descriptor, "twelve chars", "short")).rejects.toThrow("12 characters");
+        // The passphrase of a descriptor that exists is taken as it is: only its tag answers
+        await expect(e2e_open_key(descriptor, "x")).rejects.toThrow("e2e: wrong passphrase");
+    });
+
+    test("what is not a descriptor answers with an error of the module, never a raw one", async () => {
+        const {descriptor} = await e2e_create_key(PASS, FAST);
+        await expect(e2e_change_passphrase(null, PASS, PASS)).rejects.toThrow("e2e: not a key descriptor");
+        await expect(e2e_change_passphrase({}, PASS, PASS)).rejects.toThrow("e2e: not a key descriptor");
+        // The characters of base64, and not base64
+        await expect(e2e_open_key({...descriptor, salt: "=a=a"}, PASS)).rejects.toThrow("e2e: not a key descriptor");
+        await expect(e2e_open_key({...descriptor, wrapped_key: "a:b"}, PASS)).rejects.toThrow("e2e: not a key descriptor");
+        await expect(e2e_open_key({...descriptor, wrapped_key: "AAAA:AAAA"}, PASS))
+            .rejects.toThrow("e2e: not a key descriptor");
     });
 
     test("a new passphrase wraps the same key: no value is encrypted again", async () => {
-        const {descriptor, key} = await e2e_create_key("the old one", FAST);
+        const {descriptor, key} = await e2e_create_key("the old one of them", FAST);
         const value = await e2e_encrypt(key, "kept across the change", "notes^n1^secret");
 
-        const descriptor2 = await e2e_change_passphrase(descriptor, "the old one", "the new one");
+        const descriptor2 = await e2e_change_passphrase(descriptor, "the old one of them", "the new one of them");
         expect(descriptor2.key_id).toBe(descriptor.key_id);
         expect(descriptor2.salt).not.toBe(descriptor.salt);
         expect(descriptor2.wrapped_key).not.toBe(descriptor.wrapped_key);
 
-        const key2 = await e2e_open_key(descriptor2, "the new one");
+        const key2 = await e2e_open_key(descriptor2, "the new one of them");
         expect(await e2e_decrypt(key2, value, "notes^n1^secret")).toBe("kept across the change");
-        await expect(e2e_open_key(descriptor2, "the old one")).rejects.toThrow("e2e: wrong passphrase");
-        await expect(e2e_change_passphrase(descriptor, "not the old one", "x")).rejects.toThrow("e2e: wrong passphrase");
+        await expect(e2e_open_key(descriptor2, "the old one of them")).rejects.toThrow("e2e: wrong passphrase");
+        await expect(e2e_change_passphrase(descriptor, "not the old one", "another new one"))
+            .rejects.toThrow("e2e: wrong passphrase");
 
         // The old descriptor still opens with the old passphrase: kept, it is a recovery key
-        const recovery = await e2e_open_key(descriptor, "the old one");
+        const recovery = await e2e_open_key(descriptor, "the old one of them");
         expect(await e2e_decrypt(recovery, value, "notes^n1^secret")).toBe("kept across the change");
     });
 });
@@ -150,78 +183,106 @@ describe("the key of a user", () => {
 
 describe("the values", () => {
     test("a text comes back the same, and the value is what the backend takes", async () => {
-        const {key} = await e2e_create_key("p", FAST);
+        const {key} = await e2e_create_key(PASS, FAST);
         const texts = ["my private note", "ñandú € 日本語 😀", "x", "a".repeat(5000), "{\"a\": [1, 2]}"];
         for(const text of texts) {
-            const value = await e2e_encrypt(key, text);
+            const value = await e2e_encrypt(key, text, CTX);
             expect(e2e_is_value(value)).toBe(true);
             expect(e2e_value_key_id(value)).toBe(key.key_id);
             if(text.length > 8) {
                 expect(value).not.toContain(text);
             }
-            expect(await e2e_decrypt(key, value)).toBe(text);
+            expect(await e2e_decrypt(key, value, CTX)).toBe(text);
         }
     });
 
     test("no value is an empty text, both ways", async () => {
-        const {key} = await e2e_create_key("p", FAST);
-        expect(await e2e_encrypt(key, "")).toBe("");
-        expect(await e2e_decrypt(key, "")).toBe("");
-        expect(await e2e_decrypt(key, null)).toBe("");
-        expect(await e2e_decrypt(key, undefined)).toBe("");
+        const {key} = await e2e_create_key(PASS, FAST);
+        expect(await e2e_encrypt(key, "", CTX)).toBe("");
+        expect(await e2e_decrypt(key, "", CTX)).toBe("");
+        expect(await e2e_decrypt(key, null, CTX)).toBe("");
+        expect(await e2e_decrypt(key, undefined, CTX)).toBe("");
     });
 
     test("the same text gives another value each time", async () => {
-        const {key} = await e2e_create_key("p", FAST);
+        const {key} = await e2e_create_key(PASS, FAST);
         const values = new Set();
         for(let i = 0; i < 50; i++) {
-            values.add(await e2e_encrypt(key, "the same text"));
+            values.add(await e2e_encrypt(key, "the same text", CTX));
         }
         expect(values.size).toBe(50);
     });
 
     test("a value moved to another place does not decrypt", async () => {
-        const {key} = await e2e_create_key("p", FAST);
+        const {key} = await e2e_create_key(PASS, FAST);
         const value = await e2e_encrypt(key, "of the node n1", "notes^n1^secret");
         expect(await e2e_decrypt(key, value, "notes^n1^secret")).toBe("of the node n1");
         await expect(e2e_decrypt(key, value, "notes^n2^secret")).rejects.toThrow("e2e: the value does not decrypt");
-        await expect(e2e_decrypt(key, value)).rejects.toThrow("e2e: the value does not decrypt");
+    });
+
+    test("a value has a place: the context is not optional", async () => {
+        const {key} = await e2e_create_key(PASS, FAST);
+        const value = await e2e_encrypt(key, "of the node n1", CTX);
+        for(const none of [undefined, null, "", 7, {}]) {
+            await expect(e2e_encrypt(key, "a text", none)).rejects.toThrow("e2e: a context is a string that is not empty");
+            await expect(e2e_decrypt(key, value, none)).rejects.toThrow("e2e: a context is a string that is not empty");
+        }
+        // Also for no value: the caller that forgot the context learns it at once
+        await expect(e2e_encrypt(key, "")).rejects.toThrow("e2e: a context");
+        await expect(e2e_decrypt(key, "")).rejects.toThrow("e2e: a context");
+    });
+
+    test("an old value of the same place decrypts: the place is bound, the time is not", async () => {
+        const {key} = await e2e_create_key(PASS, FAST);
+        const old = await e2e_encrypt(key, "the old text", CTX);
+        const now = await e2e_encrypt(key, "the new text", CTX);
+        expect(await e2e_decrypt(key, now, CTX)).toBe("the new text");
+        // What the module does NOT stop: the backend gives back the old one
+        expect(await e2e_decrypt(key, old, CTX)).toBe("the old text");
+        // So a text that must be the newest carries its own counter
+        const v2 = await e2e_encrypt(key, JSON.stringify({n: 2, text: "the new text"}), CTX);
+        expect(JSON.parse(await e2e_decrypt(key, v2, CTX)).n).toBe(2);
     });
 
     test("a changed value does not decrypt", async () => {
-        const {key} = await e2e_create_key("p", FAST);
-        const value = await e2e_encrypt(key, "the text of the user");
+        const {key} = await e2e_create_key(PASS, FAST);
+        const value = await e2e_encrypt(key, "the text of the user", CTX);
         const at = value.length - 6;
         const changed = value.slice(0, at) + (value[at] === "A"? "B" : "A") + value.slice(at + 1);
         expect(e2e_is_value(changed)).toBe(true);
-        await expect(e2e_decrypt(key, changed)).rejects.toThrow("e2e: the value does not decrypt");
+        await expect(e2e_decrypt(key, changed, CTX)).rejects.toThrow("e2e: the value does not decrypt");
     });
 
     test("the key of another user does not read it", async () => {
-        const alice = await e2e_create_key("alice", FAST);
-        const bob = await e2e_create_key("bob", FAST);
-        const value = await e2e_encrypt(alice.key, "of alice");
-        await expect(e2e_decrypt(bob.key, value)).rejects.toThrow("e2e: the value is of another key");
+        const alice = await e2e_create_key("alice " + PASS, FAST);
+        const bob = await e2e_create_key("bob " + PASS, FAST);
+        const value = await e2e_encrypt(alice.key, "of alice", CTX);
+        await expect(e2e_decrypt(bob.key, value, CTX)).rejects.toThrow("e2e: the value is of another key");
 
         // Even with the key id of alice written in: the bytes are of another key
         const forged = value.replace(alice.key.key_id, bob.key.key_id);
-        await expect(e2e_decrypt(bob.key, forged)).rejects.toThrow("e2e: the value does not decrypt");
+        await expect(e2e_decrypt(bob.key, forged, CTX)).rejects.toThrow("e2e: the value does not decrypt");
     });
 
     test("what is not a value, and what is not a key", async () => {
-        const {key} = await e2e_create_key("p", FAST);
-        await expect(e2e_decrypt(key, "a plain text")).rejects.toThrow("e2e: not an encrypted value");
-        await expect(e2e_decrypt(key, 7)).rejects.toThrow("e2e: not an encrypted value");
-        await expect(e2e_encrypt(key, 7)).rejects.toThrow("only a string");
-        await expect(e2e_encrypt(null, "x")).rejects.toThrow("e2e: not a key");
-        await expect(e2e_decrypt({key_id: "x"}, "y")).rejects.toThrow("e2e: not a key");
+        const {key} = await e2e_create_key(PASS, FAST);
+        await expect(e2e_decrypt(key, "a plain text", CTX)).rejects.toThrow("e2e: not an encrypted value");
+        await expect(e2e_decrypt(key, 7, CTX)).rejects.toThrow("e2e: not an encrypted value");
+        await expect(e2e_encrypt(key, 7, CTX)).rejects.toThrow("only a string");
+        await expect(e2e_encrypt(null, "x", CTX)).rejects.toThrow("e2e: not a key");
+        await expect(e2e_decrypt({key_id: "x"}, "y", CTX)).rejects.toThrow("e2e: not a key");
+        // An object with the fields of a key that is not one: an error of the module, not a TypeError
+        await expect(e2e_encrypt({key_id: "a1b2c3d4", crypto_key: {}}, "x", CTX)).rejects.toThrow("e2e: not a key");
     });
 });
 
 
 describe("sharing with another user", () => {
+    function passphrase_of(name) {
+        return `the passphrase of ${name}`;
+    }
     async function user(name) {
-        const {descriptor, key} = await e2e_create_key(name, FAST);
+        const {descriptor, key} = await e2e_create_key(passphrase_of(name), FAST);
         const {public_key, private_key, identity} = await e2e_create_identity(key);
         return {descriptor, key, public_key, private_key, identity};
     }
@@ -244,7 +305,7 @@ describe("sharing with another user", () => {
         const alice = await user("alice");
         const bob = await user("bob");
 
-        const key2 = await e2e_open_key(alice.descriptor, "alice");
+        const key2 = await e2e_open_key(alice.descriptor, passphrase_of("alice"));
         const identity2 = await e2e_open_identity(key2, alice.public_key, alice.private_key);
         expect(identity2.public_key).toEqual(alice.public_key);
 
@@ -252,6 +313,100 @@ describe("sharing with another user", () => {
             .rejects.toThrow("e2e: the private key does not open with this key");
         await expect(e2e_open_identity(alice.key, {}, alice.private_key))
             .rejects.toThrow("e2e: not a public key");
+    });
+
+    test("the identity is a PAIR: the public key of another user is refused", async () => {
+        const alice = await user("alice");
+        const bob = await user("bob");
+
+        // The backend gives alice the public key of bob as her own
+        await expect(e2e_open_identity(alice.key, bob.public_key, alice.private_key))
+            .rejects.toThrow("e2e: the private key is not the one of this public key");
+        // Each half alone is enough to refuse it
+        await expect(e2e_open_identity(
+            alice.key, {...alice.public_key, x25519: bob.public_key.x25519}, alice.private_key
+        )).rejects.toThrow("e2e: the private key is not the one of this public key");
+        await expect(e2e_open_identity(
+            alice.key, {...alice.public_key, mlkem768: bob.public_key.mlkem768}, alice.private_key
+        )).rejects.toThrow("e2e: the private key is not the one of this public key");
+
+        // A private key that is a value of the user and not a private key
+        const not_private = await e2e_encrypt(
+            alice.key, JSON.stringify({x25519: "AAAA", mlkem768: "AAAA"}), "e2e-identity"
+        );
+        await expect(e2e_open_identity(alice.key, alice.public_key, not_private))
+            .rejects.toThrow("e2e: not a private key");
+    });
+
+    test("the fingerprint of a public key: what two users compare", async () => {
+        const alice = await user("alice");
+        const bob = await user("bob");
+
+        const fp = await e2e_public_key_fingerprint(bob.public_key);
+        expect(fp).toMatch(/^([0-9a-f]{4} ){7}[0-9a-f]{4}$/);
+        // The same on any device, from the public key as the backend gives it back
+        expect(await e2e_public_key_fingerprint(JSON.parse(JSON.stringify(bob.public_key)))).toBe(fp);
+        expect(await e2e_public_key_fingerprint(alice.public_key)).not.toBe(fp);
+        await expect(e2e_public_key_fingerprint({})).rejects.toThrow("e2e: not a public key");
+
+        // Alice wraps only for the public key of the fingerprint that bob read to her
+        const shared = await e2e_create_shared_key();
+        const wrap = await e2e_share_key(shared, bob.public_key, {fingerprint: fp});
+        expect((await e2e_open_shared_key(wrap, bob.identity)).key_id).toBe(shared.key_id);
+        // As a person writes it: the blanks and the case do not count
+        await e2e_share_key(shared, bob.public_key, {fingerprint: fp.replace(/ /g, "").toUpperCase()});
+
+        // The backend gave alice a public key of its own in the place of bob's
+        const mallory = await user("mallory");
+        await expect(e2e_share_key(shared, mallory.public_key, {fingerprint: fp}))
+            .rejects.toThrow("e2e: the public key is not the one of the fingerprint");
+        await expect(e2e_share_key(shared, bob.public_key, {fingerprint: "3f9a"}))
+            .rejects.toThrow("e2e: the public key is not the one of the fingerprint");
+        await expect(e2e_share_key(shared, bob.public_key, {fingerprint: ""}))
+            .rejects.toThrow("e2e: the public key is not the one of the fingerprint");
+    });
+
+    test("the fingerprint of a shared key: a wrap that opens is not a wrap of its maker", async () => {
+        const alice = await user("alice");
+        const bob = await user("bob");
+
+        const shared = await e2e_create_shared_key();
+        const fp = await e2e_shared_key_fingerprint(shared);
+        expect(fp).toMatch(/^([0-9a-f]{4} ){7}[0-9a-f]{4}$/);
+        const of_bob = await e2e_open_shared_key(await e2e_share_key(shared, bob.public_key), bob.identity);
+        expect(await e2e_shared_key_fingerprint(of_bob)).toBe(fp);
+
+        // Anybody with the public key of bob wraps a key of its own for him: it opens
+        const forged = await e2e_create_shared_key();
+        const forged_of_bob = await e2e_open_shared_key(
+            await e2e_share_key(forged, bob.public_key), bob.identity
+        );
+        // ...and its fingerprint is not the one that alice reads to bob
+        expect(await e2e_shared_key_fingerprint(forged_of_bob)).not.toBe(fp);
+
+        // The key of a user is of that user alone: it has no fingerprint to compare
+        await expect(e2e_shared_key_fingerprint(alice.key))
+            .rejects.toThrow("e2e: only a shared key has a fingerprint");
+        await expect(e2e_shared_key_fingerprint(null))
+            .rejects.toThrow("e2e: only a shared key has a fingerprint");
+    });
+
+    test("a public key that is not a key: an error of the module", async () => {
+        const bob = await user("bob");
+        const shared = await e2e_create_shared_key();
+        // 32 bytes of zeros have the size of an X25519 public key, and are a point of low order
+        const zero = {...bob.public_key, x25519: btoa(String.fromCharCode(...new Uint8Array(32)))};
+        expect(e2e_is_public_key(zero)).toBe(true);
+        let error = null;
+        try {
+            await e2e_share_key(shared, zero);
+        } catch(e) {
+            error = e;
+        }
+        // A runtime that takes the point wraps; one that refuses it says so with an error of the module
+        if(error) {
+            expect(error.message).toBe("e2e: the key cannot be wrapped for this public key");
+        }
     });
 
     test("a shared key is opened by each user it was wrapped for, and by nobody else", async () => {
@@ -297,8 +452,8 @@ describe("sharing with another user", () => {
         const of_carol = await e2e_open_shared_key(
             await e2e_share_key(of_bob, carol.public_key), carol.identity
         );
-        const value = await e2e_encrypt(shared, "passed along");
-        expect(await e2e_decrypt(of_carol, value)).toBe("passed along");
+        const value = await e2e_encrypt(shared, "passed along", "rooms^r1^text");
+        expect(await e2e_decrypt(of_carol, value, "rooms^r1^text")).toBe("passed along");
     });
 
     test("a changed wrap does not open", async () => {

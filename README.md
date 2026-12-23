@@ -1259,7 +1259,7 @@ and has no key: it refuses a plain value in such a column, and it cannot
 filter, sort nor check what is inside. The value is a string,
 `e2e:1:<key id>:<nonce>:<ciphertext>`.
 
-The column, in the schema of the treedb (SDK after 7.34.57):
+The column, in the schema of the treedb (an SDK after 7.35.0):
 
 ```c
 'secret': {
@@ -1281,36 +1281,60 @@ import {
 } from "@yuneta/gobj-js";
 
 // Once for a user: a new key, wrapped by the passphrase
-const {descriptor, key} = await e2e_create_key("correct horse battery");
+const {descriptor, key} = await e2e_create_key("correct horse battery staple");
 // `descriptor` is plain JSON with no secret in clear: store it, for example
 // in the node of the user. `key` stays in memory.
 
 // On another device, or after a reload
-const key2 = await e2e_open_key(descriptor, "correct horse battery");
+const key2 = await e2e_open_key(descriptor, "correct horse battery staple");
 
 // Write and read a value. The context names where the value lives
 const value = await e2e_encrypt(key, "my private note", "notes^n1^secret");
 const text = await e2e_decrypt(key, value, "notes^n1^secret");
 
 // A new passphrase: the values are not encrypted again
-const descriptor2 = await e2e_change_passphrase(descriptor, "correct horse battery", "a new one");
+const descriptor2 = await e2e_change_passphrase(
+    descriptor, "correct horse battery staple", "another long passphrase"
+);
 ```
 
 | Function | What it does |
 |---|---|
-| `e2e_create_key(passphrase, {iterations})` | Makes a random data key of 256 bits and wraps it with the passphrase (PBKDF2-HMAC-SHA256, 600 000 iterations by default). Resolves `{descriptor, key}` |
-| `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"` |
-| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase |
-| `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""` |
-| `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed |
+| `e2e_create_key(passphrase, {iterations})` | Makes a random data key of 256 bits and wraps it with the passphrase (PBKDF2-HMAC-SHA256, 600 000 iterations by default). Resolves `{descriptor, key}`. Rejects a passphrase of fewer than 12 characters (`E2E_MIN_PASSPHRASE_LENGTH`): `"e2e: a new passphrase has 12 characters at least"` |
+| `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"`, and with `"e2e: not a key descriptor"` for what is not one. The passphrase is taken as it is, of any length |
+| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. The new passphrase has 12 characters at least |
+| `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""`. The context is required: an empty one rejects with `"e2e: a context is a string that is not empty..."` |
+| `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed. The context is required, as in `e2e_encrypt()` |
 | `e2e_is_value(value)`, `e2e_value_key_id(value)`, `e2e_is_key_descriptor(descriptor)` | The shapes, with no key |
 
 `treedb_get_field_desc(col)` answers `is_e2e: true` for such a column.
+
+Every rejection is an `Error` whose message starts with `e2e:`. No function
+lets a `TypeError` or a `DOMException` of WebCrypto out.
 
 Rules:
 
 - **A lost passphrase is lost data**, when no other descriptor of the data key
   exists. Nobody else has the key. Say it to the user before the first value.
+- **Ask for a long passphrase, of several words.** The descriptor is all that
+  an offline attack needs: who has it (the platform, each backup of it) tries
+  passphrases at its own speed, with no server in between. PBKDF2 makes each
+  try cost 600 000 hashes, which stops nothing but a short passphrase. The
+  module refuses a new one of fewer than 12 characters, and that is a floor,
+  not a measure of strength.
+- **The context is the place of the value**, `<topic>^<id>^<column>`. The
+  backend cannot move a value to another place: it does not decrypt there.
+  Give the same context to `e2e_encrypt()` and to `e2e_decrypt()`.
+- **A value is not bound to its time.** The backend keeps the old values of
+  a place, and it can give one back: it decrypts, because it is a value of
+  that place. When the application must know that a text is the newest one,
+  it puts a counter or a date inside the text:
+
+  ```javascript
+  const value = await e2e_encrypt(key, JSON.stringify({n: 7, text: "my note"}), "notes^n1^secret");
+  const {n, text} = JSON.parse(await e2e_decrypt(key, node.secret, "notes^n1^secret"));
+  // refuse an `n` lower than the last one this device saw
+  ```
 - Every function that encrypts returns a Promise. A resolved promise is a
   notification of the system: send an event from its `.then()` and do the
   work in the action of the FSM.
@@ -1333,9 +1357,11 @@ two holds.
 import {
     e2e_create_identity,
     e2e_open_identity,
+    e2e_public_key_fingerprint,
     e2e_create_shared_key,
     e2e_share_key,
     e2e_open_shared_key,
+    e2e_shared_key_fingerprint,
 } from "@yuneta/gobj-js";
 
 // Once for each user: its key pair. Store both parts in the node of the user
@@ -1345,24 +1371,34 @@ const {public_key, private_key, identity} = await e2e_create_identity(key);
 // On another device
 const identity2 = await e2e_open_identity(key, public_key, private_key);
 
+// Bob reads the fingerprint of his public key to Alice, by a channel that
+// is not the platform (in person, by phone)
+const fingerprint_of_bob = await e2e_public_key_fingerprint(bob_public_key);
+// "3f9a 02c4 7e1b 55d0 9a6c e2f1 0b48 d7a3"
+
 // Alice shares: a shared key, wrapped for each reader (herself too)
 const shared = await e2e_create_shared_key();
 const wrap_alice = await e2e_share_key(shared, alice_public_key);
-const wrap_bob = await e2e_share_key(shared, bob_public_key);
+const wrap_bob = await e2e_share_key(shared, bob_public_key, {fingerprint: fingerprint_of_bob});
 const value = await e2e_encrypt(shared, "for alice and bob", "rooms^r1^text");
 
 // Bob opens his wrap and reads
 const shared_of_bob = await e2e_open_shared_key(wrap_bob, bob_identity);
 const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
+
+// Both see the same fingerprint of the shared key, or it is not the same key
+await e2e_shared_key_fingerprint(shared) === await e2e_shared_key_fingerprint(shared_of_bob);
 ```
 
 | Function | What it does |
 |---|---|
 | `e2e_create_identity(key)` | Makes the key pair of a user. Resolves `{public_key, private_key, identity}`: the public key is plain JSON to publish, the private key is an e2e value of the user to store |
-| `e2e_open_identity(key, public_key, private_key)` | Resolves the identity, on any device |
+| `e2e_open_identity(key, public_key, private_key)` | Resolves the identity, on any device. Rejects with `"e2e: the private key is not the one of this public key"` when the public key is of another user |
+| `e2e_public_key_fingerprint(public_key)` | Resolves the fingerprint of a public key: 32 hex digits in groups of 4. What two users compare to know whose key it is |
 | `e2e_create_shared_key()` | Resolves a key that `e2e_encrypt()` takes and that can be given to others. It is never stored as it is |
-| `e2e_share_key(shared_key, public_key)` | Resolves the wrap for that user: plain JSON with no secret in clear (about 1.7 kB). The key of a user is refused: only a shared key is given |
+| `e2e_share_key(shared_key, public_key, {fingerprint})` | Resolves the wrap for that user: plain JSON with no secret in clear (about 1.7 kB). The key of a user is refused: only a shared key is given. With `fingerprint`, it wraps only for the public key of that fingerprint: another one rejects with `"e2e: the public key is not the one of the fingerprint"` |
 | `e2e_open_shared_key(wrap, identity)` | Resolves the shared key. Rejects with `"e2e: the shared key is not for this user"` for another user or changed bytes |
+| `e2e_shared_key_fingerprint(shared_key)` | Resolves the fingerprint of a shared key, which says nothing of the key. The users that have it compare it. The key of a user is refused |
 | `e2e_is_public_key(public_key)` | The shape of a public key |
 
 Who can read a shared value is who got a wrap of its key, and a reader can
@@ -1370,6 +1406,27 @@ give the key to another. To take a user out, make a new shared key, give it
 to the others and write the new values with it: what the user already read
 stays read. Where the application keeps the public keys and the wraps is its
 own choice.
+
+**The platform carries the public keys and the wraps, so it can change
+them.** This is the limit of sharing, and no function can remove it, because
+the module does not know who Bob is:
+
+- A backend that gives Alice a public key of its own in the place of Bob's
+  gets the shared key. Against it, Bob reads the fingerprint of his public
+  key to Alice by a channel that is not the platform, and Alice gives it to
+  `e2e_share_key()`. An application that shares must show that fingerprint
+  before the first share with a user.
+- A backend that wraps a key of its own for the public key of Bob makes Bob
+  write with a key the backend has: anybody with a public key can wrap for
+  it, so a wrap that opens is not a wrap of Alice. Against it, Alice and Bob
+  compare the fingerprint of the shared key.
+
+A share with no check of the fingerprints protects from who reads the store
+(a disk, a backup, an operator that looks at the data), and not from a
+platform that changes what it serves. Say which of the two the application
+gives. The key of a user alone, with no sharing, has not this limit.
+`e2e_open_identity()` checks the pair, so a user never works with a public
+key that is not its own.
 
 ML-KEM is not in WebCrypto: it comes from `@noble/post-quantum` (MIT), built
 into `dist/` (about 8 kB more, gzipped). X25519 is of WebCrypto: Chrome 133,
