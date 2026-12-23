@@ -20,6 +20,12 @@ import {
     e2e_change_passphrase,
     e2e_encrypt,
     e2e_decrypt,
+    e2e_is_public_key,
+    e2e_create_identity,
+    e2e_open_identity,
+    e2e_create_shared_key,
+    e2e_share_key,
+    e2e_open_shared_key,
 } from "../src/e2e.js";
 import { treedb_get_field_desc } from "../src/lib_treedb.js";
 
@@ -209,6 +215,135 @@ describe("the values", () => {
         await expect(e2e_encrypt(key, 7)).rejects.toThrow("only a string");
         await expect(e2e_encrypt(null, "x")).rejects.toThrow("e2e: not a key");
         await expect(e2e_decrypt({key_id: "x"}, "y")).rejects.toThrow("e2e: not a key");
+    });
+});
+
+
+describe("sharing with another user", () => {
+    async function user(name) {
+        const {descriptor, key} = await e2e_create_key(name, FAST);
+        const {public_key, private_key, identity} = await e2e_create_identity(key);
+        return {descriptor, key, public_key, private_key, identity};
+    }
+
+    test("an identity: a public key that is plain JSON, and a private key that is an e2e value", async () => {
+        const alice = await user("alice");
+
+        expect(e2e_is_public_key(alice.public_key)).toBe(true);
+        expect(Object.keys(alice.public_key).sort()).toEqual(["e2e_identity", "mlkem768", "x25519"]);
+        expect(JSON.parse(JSON.stringify(alice.public_key))).toEqual(alice.public_key);
+        // The private key is stored as any other value of the user
+        expect(e2e_is_value(alice.private_key)).toBe(true);
+        expect(alice.identity.x25519_private.extractable).toBe(false);
+
+        expect(e2e_is_public_key(null)).toBe(false);
+        expect(e2e_is_public_key({e2e_identity: 1, x25519: "AAAA", mlkem768: "AAAA"})).toBe(false);
+    });
+
+    test("the identity opens on another device with the key of the user, and with no other", async () => {
+        const alice = await user("alice");
+        const bob = await user("bob");
+
+        const key2 = await e2e_open_key(alice.descriptor, "alice");
+        const identity2 = await e2e_open_identity(key2, alice.public_key, alice.private_key);
+        expect(identity2.public_key).toEqual(alice.public_key);
+
+        await expect(e2e_open_identity(bob.key, alice.public_key, alice.private_key))
+            .rejects.toThrow("e2e: the private key does not open with this key");
+        await expect(e2e_open_identity(alice.key, {}, alice.private_key))
+            .rejects.toThrow("e2e: not a public key");
+    });
+
+    test("a shared key is opened by each user it was wrapped for, and by nobody else", async () => {
+        const alice = await user("alice");
+        const bob = await user("bob");
+        const carol = await user("carol");
+
+        const shared = await e2e_create_shared_key();
+        expect(shared.shareable).toBe(true);
+        const value = await e2e_encrypt(shared, "for alice and bob", "rooms^r1^text");
+
+        const wrap_alice = await e2e_share_key(shared, alice.public_key);
+        const wrap_bob = await e2e_share_key(shared, bob.public_key);
+        // Plain JSON, with no key in it
+        expect(JSON.parse(JSON.stringify(wrap_bob))).toEqual(wrap_bob);
+        expect(Object.keys(wrap_bob).sort()).toEqual(
+            ["e2e_share", "key_id", "mlkem768", "wrapped_key", "x25519"]
+        );
+        expect(wrap_bob.key_id).toBe(shared.key_id);
+
+        const of_alice = await e2e_open_shared_key(wrap_alice, alice.identity);
+        const of_bob = await e2e_open_shared_key(wrap_bob, bob.identity);
+        expect(await e2e_decrypt(of_alice, value, "rooms^r1^text")).toBe("for alice and bob");
+        expect(await e2e_decrypt(of_bob, value, "rooms^r1^text")).toBe("for alice and bob");
+
+        // Bob writes with the key he got, and alice reads it
+        const answer = await e2e_encrypt(of_bob, "from bob", "rooms^r1^text");
+        expect(await e2e_decrypt(of_alice, answer, "rooms^r1^text")).toBe("from bob");
+
+        // Carol got no wrap: the wrap of bob is not for her, and her own key reads nothing
+        await expect(e2e_open_shared_key(wrap_bob, carol.identity))
+            .rejects.toThrow("e2e: the shared key is not for this user");
+        await expect(e2e_decrypt(carol.key, value, "rooms^r1^text"))
+            .rejects.toThrow("e2e: the value is of another key");
+    });
+
+    test("bob gives the shared key to carol", async () => {
+        const bob = await user("bob");
+        const carol = await user("carol");
+        const shared = await e2e_create_shared_key();
+        const of_bob = await e2e_open_shared_key(await e2e_share_key(shared, bob.public_key), bob.identity);
+
+        const of_carol = await e2e_open_shared_key(
+            await e2e_share_key(of_bob, carol.public_key), carol.identity
+        );
+        const value = await e2e_encrypt(shared, "passed along");
+        expect(await e2e_decrypt(of_carol, value)).toBe("passed along");
+    });
+
+    test("a changed wrap does not open", async () => {
+        const bob = await user("bob");
+        const shared = await e2e_create_shared_key();
+        const wrap = await e2e_share_key(shared, bob.public_key);
+
+        for(const field of ["x25519", "mlkem768", "wrapped_key"]) {
+            const text = wrap[field];
+            const at = 10;
+            const changed = {
+                ...wrap,
+                [field]: text.slice(0, at) + (text[at] === "A"? "B" : "A") + text.slice(at + 1),
+            };
+            await expect(e2e_open_shared_key(changed, bob.identity))
+                .rejects.toThrow("e2e: the shared key is not for this user");
+        }
+        const other = await e2e_create_shared_key();
+        await expect(e2e_open_shared_key({...wrap, key_id: other.key_id}, bob.identity))
+            .rejects.toThrow("e2e: the shared key is not for this user");
+        await expect(e2e_open_shared_key({}, bob.identity))
+            .rejects.toThrow("e2e: not a wrap of a shared key");
+        await expect(e2e_open_shared_key(wrap, null))
+            .rejects.toThrow("e2e: not an identity");
+    });
+
+    test("the key of a user is never given to another", async () => {
+        const alice = await user("alice");
+        const bob = await user("bob");
+        expect(alice.key.shareable).toBe(false);
+        await expect(e2e_share_key(alice.key, bob.public_key))
+            .rejects.toThrow("e2e: only a shared key is given to another user");
+        const shared = await e2e_create_shared_key();
+        await expect(e2e_share_key(shared, {x25519: "x"}))
+            .rejects.toThrow("e2e: not a public key");
+    });
+
+    test("each wrap of the same key for the same user is another one", async () => {
+        const bob = await user("bob");
+        const shared = await e2e_create_shared_key();
+        const w1 = await e2e_share_key(shared, bob.public_key);
+        const w2 = await e2e_share_key(shared, bob.public_key);
+        expect(w1.x25519).not.toBe(w2.x25519);
+        expect(w1.mlkem768).not.toBe(w2.mlkem768);
+        expect(w1.wrapped_key).not.toBe(w2.wrapped_key);
     });
 });
 

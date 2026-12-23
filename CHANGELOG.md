@@ -21,9 +21,21 @@ The key of the end user: values that only their owner reads.
   `e2e_encrypt()` / `e2e_decrypt()` write and read a value with AES-256-GCM.
   A value is bound to its context, so the backend cannot move it to another
   node. A lost passphrase is lost data. It needs WebCrypto: `https` or
-  `localhost` in a browser, Node 20 or later. The C side accepts the flag
+  `localhost` in a browser, Node 22 or later. The C side accepts the flag
   after SDK 7.34.57: an older SDK refuses a schema that uses it. Test:
   `tests/e2e.test.js`.
+- **Sharing with another user, post-quantum.** A value that several users
+  read is encrypted with a shared key (`e2e_create_shared_key()`), which is
+  given to each user wrapped for its public key (`e2e_share_key()`,
+  `e2e_open_shared_key()`). Each user has an identity for that
+  (`e2e_create_identity()`, `e2e_open_identity()`): a public key to publish,
+  and a private key stored as an e2e value of the user. The wrap uses X25519
+  (WebCrypto) and ML-KEM-768 (FIPS 203) together. The backend carries the
+  wraps and opens none. The key of a user is never given to another.
+  **A new library is built into `dist/`**: `@noble/post-quantum` 0.8.1 (MIT),
+  with its hashes; the minified bundle grows from 180 kB to 215 kB (8 kB
+  gzipped). See `THIRD-PARTY-NOTICES`. It needs X25519 in WebCrypto: Chrome
+  133, Firefox 130, Safari 17, Node 22.
 - **`e2e` is a field attribute of the treedb.** `treedb_get_field_desc()`
   answers `is_e2e: true` for a column flagged `e2e`.
 

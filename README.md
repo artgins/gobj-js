@@ -1317,10 +1317,63 @@ Rules:
 - Never put `key` in a `kw`, in `localStorage` nor in a log. Keep it in the
   private data of the gobj. Its `CryptoKey` cannot be exported.
 - It needs WebCrypto: a browser in a secure context (`https`, or
-  `localhost`), or Node 20 or later.
-- The cipher is symmetric with keys of 256 bits, so a quantum computer does
-  not break it. To share a value with another user needs a public key, and it
-  is not here.
+  `localhost`), or Node 22 or later.
+- The values and the descriptors are symmetric with keys of 256 bits, so a
+  quantum computer does not break them.
+
+### Sharing with another user
+
+A value that several users read is encrypted with a **shared key**, and the
+shared key is given to each user wrapped for the public key of that user.
+The backend carries the wraps and opens none. The wrap is post-quantum:
+X25519 and ML-KEM-768 (FIPS 203) together, so it holds while either of the
+two holds.
+
+```javascript
+import {
+    e2e_create_identity,
+    e2e_open_identity,
+    e2e_create_shared_key,
+    e2e_share_key,
+    e2e_open_shared_key,
+} from "@yuneta/gobj-js";
+
+// Once for each user: its key pair. Store both parts in the node of the user
+const {public_key, private_key, identity} = await e2e_create_identity(key);
+// public_key: plain JSON, not a secret. private_key: an e2e value of the user.
+
+// On another device
+const identity2 = await e2e_open_identity(key, public_key, private_key);
+
+// Alice shares: a shared key, wrapped for each reader (herself too)
+const shared = await e2e_create_shared_key();
+const wrap_alice = await e2e_share_key(shared, alice_public_key);
+const wrap_bob = await e2e_share_key(shared, bob_public_key);
+const value = await e2e_encrypt(shared, "for alice and bob", "rooms^r1^text");
+
+// Bob opens his wrap and reads
+const shared_of_bob = await e2e_open_shared_key(wrap_bob, bob_identity);
+const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
+```
+
+| Function | What it does |
+|---|---|
+| `e2e_create_identity(key)` | Makes the key pair of a user. Resolves `{public_key, private_key, identity}`: the public key is plain JSON to publish, the private key is an e2e value of the user to store |
+| `e2e_open_identity(key, public_key, private_key)` | Resolves the identity, on any device |
+| `e2e_create_shared_key()` | Resolves a key that `e2e_encrypt()` takes and that can be given to others. It is never stored as it is |
+| `e2e_share_key(shared_key, public_key)` | Resolves the wrap for that user: plain JSON with no secret in clear (about 1.7 kB). The key of a user is refused: only a shared key is given |
+| `e2e_open_shared_key(wrap, identity)` | Resolves the shared key. Rejects with `"e2e: the shared key is not for this user"` for another user or changed bytes |
+| `e2e_is_public_key(public_key)` | The shape of a public key |
+
+Who can read a shared value is who got a wrap of its key, and a reader can
+give the key to another. To take a user out, make a new shared key, give it
+to the others and write the new values with it: what the user already read
+stays read. Where the application keeps the public keys and the wraps is its
+own choice.
+
+ML-KEM is not in WebCrypto: it comes from `@noble/post-quantum` (MIT), built
+into `dist/` (about 8 kB more, gzipped). X25519 is of WebCrypto: Chrome 133,
+Firefox 130, Safari 17, Node 22.
 
 ---
 
@@ -1430,7 +1483,7 @@ kernel/js/gobj-js/
     ├── helpers.js                     ← utilities, JSON, logging (~4 700 LOC)
     ├── c_ievent_cli.js                ← remote service proxy     (~1 600 LOC)
     ├── lib_treedb.js                  ← TreeDB helpers           (~  580 LOC)
-    ├── e2e.js                         ← end-to-end encrypted values (~ 420 LOC)
+    ├── e2e.js                         ← end-to-end encrypted values (~ 760 LOC)
     ├── c_timer.js                     ← Timer GClass             (~  390 LOC)
     ├── c_task.js                      ← Task GClass              (~  700 LOC)
     ├── c_yuno.js                      ← Yuno GClass              (~  530 LOC)
