@@ -9,7 +9,7 @@
  *      not take. The values pinned here are the ones of
  *      tests/c/tr_treedb_e2e/test_tr_treedb_e2e.c.
  ***********************************************************************/
-import { describe, test, expect } from "vitest";
+import { describe, test, expect, vi } from "vitest";
 
 import {
     e2e_is_value,
@@ -32,6 +32,9 @@ import {
 } from "../src/e2e.js";
 import { treedb_get_field_desc } from "../src/lib_treedb.js";
 
+/*  A derivation is slow on purpose, and slower beside the other suites  */
+vi.setConfig({testTimeout: 30000});
+
 /*  The least the module takes: the tests do not wait for the default  */
 const FAST = {memory_kib: 19456, passes: 2};
 
@@ -45,6 +48,28 @@ function cost_of(descriptor)
 const PASS = "correct horse battery";
 const CTX = "notes^n1^secret";
 
+
+describe("a page with no WebCrypto (http, not localhost)", () => {
+    /*  The Error of the module, never the TypeError of what is missing, and
+     *  before the half second of the derivation  */
+    test.each([
+        ["no crypto at all", undefined],
+        ["crypto with no subtle", {getRandomValues: (b) => b}],
+    ])("%s", async (name, crypto) => {
+        const {descriptor} = await e2e_create_key(PASS, FAST);
+        vi.stubGlobal("crypto", crypto);
+        try {
+            const NO_CRYPTO = /^e2e: no WebCrypto here/;
+            await expect(e2e_create_key(PASS, FAST)).rejects.toThrow(NO_CRYPTO);
+            await expect(e2e_open_key(descriptor, PASS)).rejects.toThrow(NO_CRYPTO);
+            await expect(e2e_change_passphrase(descriptor, PASS, "another long one", FAST))
+                .rejects.toThrow(NO_CRYPTO);
+            await expect(e2e_create_shared_key()).rejects.toThrow(NO_CRYPTO);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+});
 
 describe("the shape of a value, as the backend checks it", () => {
     test("the values the C test takes", () => {

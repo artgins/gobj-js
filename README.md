@@ -1302,7 +1302,7 @@ const descriptor2 = await e2e_change_passphrase(
 |---|---|
 | `e2e_create_key(passphrase, {memory_kib, passes})` | Makes a random data key of 256 bits and wraps it with the passphrase (Argon2id: 65536 KiB of memory, 3 passes and 4 lanes by default; from 19456 to 262144 KiB and from 2 to 10 passes). Resolves `{descriptor, key}`. Rejects a passphrase of fewer than 12 characters (`E2E_MIN_PASSPHRASE_LENGTH`): `"e2e: a new passphrase has 12 characters at least"` |
 | `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"`, and with `"e2e: not a key descriptor"` for what is not one. The passphrase may have any length |
-| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. The new passphrase has 12 characters at least. The new descriptor has the default cost at least: a lower cost goes up, a higher one stays, and a fourth parameter `{memory_kib, passes}` sets another |
+| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. **It does not lock out who knows the old passphrase** (see the rules below). The new passphrase has 12 characters at least. The new descriptor has the default cost at least: a lower cost goes up, a higher one stays, and a fourth parameter `{memory_kib, passes}` sets another |
 | `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""`. The context is required: an empty one rejects with `"e2e: a context is a string that is not empty..."` |
 | `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed. The context is required, as in `e2e_encrypt()` |
 | `e2e_is_value(value)`, `e2e_value_key_id(value)`, `e2e_is_key_descriptor(descriptor)` | The shapes, with no key |
@@ -1316,6 +1316,16 @@ Rules:
 
 - **A lost passphrase is lost data**, when no other descriptor of the data key
   exists. Nobody else has the key. Say it to the user before the first value.
+- **A new passphrase does not lock out the old one.** The data key does not
+  change, and the backend and its backups keep the old descriptor. Who has
+  that descriptor and the old passphrase reads every value, also those written
+  after the change. If a passphrase leaked, do these steps:
+
+  1. Make a new data key with `e2e_create_key()`.
+  2. Decrypt each value with the old key and encrypt it with the new key.
+  3. If the user has an identity, make a new one and share the keys again.
+
+  The old records of the store stay readable with the old key.
 - **Ask for a long passphrase, of several words.** The descriptor is all that
   an offline attack needs: who has it (the platform, each backup of it) tries
   passphrases at its own speed, with no server in between. Argon2id makes
@@ -1341,6 +1351,16 @@ Rules:
 - **The context is the place of the value**, `<topic>^<id>^<column>`. The
   backend cannot move a value to another place: it does not decrypt there.
   Give the same context to `e2e_encrypt()` and to `e2e_decrypt()`.
+  The context must name one place and no other:
+
+  - In a topic with `pkey2s`, one id has several instances. Add the value of
+    the secondary key: `notes^n1^2026-12^secret`. Without it, the backend can
+    exchange the values of two instances.
+  - If one key serves two treedbs that have a topic of the same name, add the
+    name of the treedb.
+  - In a topic whose store hands out the id (`rowid`, `qualified`), the id is
+    not known before the create. Create the node without the value, and write
+    the value with an update. Do not flag such a column `required`.
 - **A value is not bound to its time.** The backend keeps the old values of
   a place, and it can give one back: it decrypts, because it is a value of
   that place. When the application must know that a text is the newest one,
@@ -1358,8 +1378,9 @@ Rules:
 - Every function that encrypts returns a Promise. A resolved promise is a
   notification of the system: send an event from its `.then()` and do the
   work in the action of the FSM.
-- Never put `key` in a `kw`, in `localStorage` nor in a log. Keep it in the
-  private data of the gobj. Its `CryptoKey` cannot be exported.
+- Never put `key` nor `identity` in a `kw`, in `localStorage` nor in a log.
+  Keep them in the private data of the gobj. The `CryptoKey` of `key` cannot
+  be exported. `identity.mlkem_secret` is the secret itself, in bytes.
 - It needs WebCrypto: a browser in a secure context (`https`, or
   `localhost`), or Node 22 or later.
 - The values and the descriptors are symmetric with keys of 256 bits, so a
@@ -1460,7 +1481,7 @@ key that is not its own.
 
 ML-KEM and Argon2id are not in WebCrypto: they come from
 `@noble/post-quantum` and `@noble/hashes` (both MIT), built into `dist/`
-(about 15 kB more, gzipped). X25519 is of WebCrypto: Chrome 133,
+(18.6 kB more, gzipped: the minified ES bundle goes from 47.3 to 65.9 kB). X25519 is of WebCrypto: Chrome 133,
 Firefox 130, Safari 17, Node 22.
 
 ---
@@ -1571,7 +1592,7 @@ kernel/js/gobj-js/
     ├── helpers.js                     ← utilities, JSON, logging (~4 700 LOC)
     ├── c_ievent_cli.js                ← remote service proxy     (~1 600 LOC)
     ├── lib_treedb.js                  ← TreeDB helpers           (~  580 LOC)
-    ├── e2e.js                         ← end-to-end encrypted values (~ 760 LOC)
+    ├── e2e.js                         ← end-to-end encrypted values (~ 1240 LOC)
     ├── c_timer.js                     ← Timer GClass             (~  390 LOC)
     ├── c_task.js                      ← Task GClass              (~  700 LOC)
     ├── c_yuno.js                      ← Yuno GClass              (~  530 LOC)

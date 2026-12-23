@@ -189,6 +189,7 @@ function subtle()
 
 function random_bytes(n)
 {
+    subtle();   // the Error of this module, not a TypeError, when there is no WebCrypto
     const bytes = new Uint8Array(n);
     globalThis.crypto.getRandomValues(bytes);
     return bytes;
@@ -633,6 +634,7 @@ async function unwrap_raw_key(descriptor, passphrase)
     }
     check_passphrase(passphrase);
     check_cost(descriptor);
+    subtle();   // before the derivation, that takes its half second
 
     const parts = descriptor.wrapped_key.split(":");
     let salt;
@@ -782,6 +784,12 @@ async function e2e_open_key(descriptor, passphrase)
  *  passphrase. Keep both to have a recovery passphrase. The new passphrase
  *  has E2E_MIN_PASSPHRASE_LENGTH (12) characters at least; the old one is
  *  taken as it is.
+ *
+ *  IT DOES NOT LOCK OUT WHO KNOWS THE OLD PASSPHRASE. The data key is the
+ *  same, and the store and its backups keep the old descriptor: with the two,
+ *  every value is read, those written after the change too. For a passphrase
+ *  that LEAKED, make a new data key (e2e_create_key()) and encrypt every
+ *  value again with it.
  *
  *  The new descriptor has the default cost at least: one made with a lower
  *  cost goes up, and a higher one stays. `options` sets another cost, as in

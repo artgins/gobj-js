@@ -26,6 +26,8 @@ The key of the end user: values that only their owner reads. It is not in
   an empty one. A value is not bound to its time: the backend can give back
   an old value of the same place, and an application that must know the
   newest one puts a counter inside the text. A lost passphrase is lost data.
+  A new passphrase does not lock out who knows the old one: the data key is
+  the same. The README says what to do when a passphrase leaked.
   A new passphrase has 12 characters at least (`E2E_MIN_PASSPHRASE_LENGTH`):
   who has the descriptor tries passphrases offline. The passphrase is hashed
   in its Unicode form NFC, so the same letters open the descriptor on every
@@ -64,8 +66,9 @@ The key of the end user: values that only their owner reads. It is not in
   change the JavaScript that the user loads: the README says that limit too.
   **Two new libraries are built into `dist/`**: `@noble/post-quantum` 0.8.1
   (ML-KEM-768) and `@noble/hashes` 2.5.1 (Argon2id), both MIT; the minified
-  bundle grows from 180 kB to 245 kB (15 kB more, gzipped). See `THIRD-PARTY-NOTICES`. It needs X25519 in WebCrypto: Chrome
-  133, Firefox 130, Safari 17, Node 22.
+  ES bundle grows from 175 kB to 245 kB (18.6 kB more, gzipped). See
+  `THIRD-PARTY-NOTICES`. It needs X25519 in WebCrypto: Chrome 133,
+  Firefox 130, Safari 17, Node 22.
 - **`e2e` is a field attribute of the treedb.** `treedb_get_field_desc()`
   answers `is_e2e: true` for a column flagged `e2e`.
 
