@@ -7,9 +7,10 @@ life between SDK releases. Rule set on 2026-08-28; before it the line had
 drifted to 7.13.x while the SDK was at 7.16.2, which told a consumer nothing
 about which SDK it was built against.
 
-## Unreleased
+## Unreleased (end-to-end encrypted values)
 
-The key of the end user: values that only their owner reads.
+The key of the end user: values that only their owner reads. It is not in
+7.34.2: it goes in the first version after it.
 
 - **New `e2e.js`: end-to-end encrypted values.** A column of a treedb flagged
   `e2e` holds a value that the client encrypts and the backend keeps as a
@@ -20,9 +21,15 @@ The key of the end user: values that only their owner reads.
   `e2e_change_passphrase()` wraps the same key with another passphrase, and
   `e2e_encrypt()` / `e2e_decrypt()` write and read a value with AES-256-GCM.
   A value is bound to its context, so the backend cannot move it to another
-  node. A lost passphrase is lost data. It needs WebCrypto: `https` or
+  node. The context is required: `e2e_encrypt()` and `e2e_decrypt()` reject
+  an empty one. A value is not bound to its time: the backend can give back
+  an old value of the same place, and an application that must know the
+  newest one puts a counter inside the text. A lost passphrase is lost data.
+  A new passphrase has 12 characters at least (`E2E_MIN_PASSPHRASE_LENGTH`):
+  who has the descriptor tries passphrases offline. Every rejection is an
+  `Error` whose message starts with `e2e:`. It needs WebCrypto: `https` or
   `localhost` in a browser, Node 22 or later. The C side accepts the flag
-  after SDK 7.34.57: an older SDK refuses a schema that uses it. Test:
+  after SDK 7.35.0: an older SDK refuses a schema that uses it. Test:
   `tests/e2e.test.js`.
 - **Sharing with another user, post-quantum.** A value that several users
   read is encrypted with a shared key (`e2e_create_shared_key()`), which is
@@ -32,6 +39,16 @@ The key of the end user: values that only their owner reads.
   and a private key stored as an e2e value of the user. The wrap uses X25519
   (WebCrypto) and ML-KEM-768 (FIPS 203) together. The backend carries the
   wraps and opens none. The key of a user is never given to another.
+  `e2e_open_identity()` checks that the private key is the one of the public
+  key it is given, so the public key of another user is refused.
+  **The backend carries the public keys and the wraps, so it can change
+  them.** Two fingerprints let the users see it, compared by a channel that
+  is not the backend: `e2e_public_key_fingerprint()` (whose key is this;
+  `e2e_share_key()` takes it as `{fingerprint}` and wraps only for the public
+  key of that fingerprint) and `e2e_shared_key_fingerprint()` (do we have the
+  same key). A share with no check of the fingerprints protects from who
+  reads the store, and not from the platform: the README says what an
+  application must show.
   **A new library is built into `dist/`**: `@noble/post-quantum` 0.8.1 (MIT),
   with its hashes; the minified bundle grows from 180 kB to 215 kB (8 kB
   gzipped). See `THIRD-PARTY-NOTICES`. It needs X25519 in WebCrypto: Chrome
