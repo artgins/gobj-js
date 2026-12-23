@@ -194,6 +194,22 @@ describe("the key of a user", () => {
         const recovery = await e2e_open_key(descriptor, "the old one of them");
         expect(await e2e_decrypt(recovery, value, "notes^n1^secret")).toBe("kept across the change");
     });
+
+    test("a new passphrase takes the cost of today: a lower one goes up, a higher one stays", async () => {
+        const {descriptor} = await e2e_create_key(PASS, FAST);
+        expect(descriptor.iterations).toBe(100000);
+
+        const raised = await e2e_change_passphrase(descriptor, PASS, "the new one of them");
+        expect(raised.iterations).toBe(600000);
+        expect((await e2e_open_key(raised, "the new one of them")).key_id).toBe(descriptor.key_id);
+
+        const higher = await e2e_change_passphrase(raised, "the new one of them", PASS, {iterations: 700000});
+        expect(higher.iterations).toBe(700000);
+        expect((await e2e_change_passphrase(higher, PASS, "the new one of them")).iterations).toBe(700000);
+
+        // A cost that the caller says is the one it gets
+        expect((await e2e_change_passphrase(raised, "the new one of them", PASS, FAST)).iterations).toBe(100000);
+    });
 });
 
 
@@ -209,6 +225,14 @@ describe("the values", () => {
                 expect(value).not.toContain(text);
             }
             expect(await e2e_decrypt(key, value, CTX)).toBe(text);
+        }
+    });
+
+    test("a BOM that starts the text is part of it", async () => {
+        const {key} = await e2e_create_key(PASS, FAST);
+        for(const text of ["\uFEFFid;name\n1;x", "\uFEFF", "a\uFEFFb"]) {
+            const back = await e2e_decrypt(key, await e2e_encrypt(key, text, CTX), CTX);
+            expect(back === text).toBe(true);
         }
     });
 

@@ -30,7 +30,9 @@ The key of the end user: values that only their owner reads. It is not in
   in its Unicode form NFC, so the same letters open the descriptor on every
   device. A value can hold megabytes of text: its shape is read with a loop,
   not with a regular expression, which ended the stack of the engine from
-  some 2.8 MB on and left a value that nobody could read. Every rejection is an
+  some 2.8 MB on and left a value that nobody could read. A BOM that starts a
+  text comes back with it. A change of passphrase takes the cost of today: a
+  descriptor of fewer than 600 000 iterations goes up. Every rejection is an
   `Error` whose message starts with `e2e:`. It needs WebCrypto: `https` or
   `localhost` in a browser, Node 22 or later. The C side accepts the flag
   after SDK 7.35.0: an older SDK refuses a schema that uses it. Test:

@@ -688,6 +688,10 @@ async function e2e_open_key(descriptor, passphrase)
  *  passphrase. Keep both to have a recovery passphrase. The new passphrase
  *  has E2E_MIN_PASSPHRASE_LENGTH (12) characters at least; the old one is
  *  taken as it is.
+ *
+ *  The new descriptor has the cost of today (600000 iterations) at least:
+ *  one made with a lower cost goes up, and a higher one stays.
+ *  `options.iterations` sets another cost.
  ***************************************************************************/
 async function e2e_change_passphrase(descriptor, passphrase, new_passphrase, options)
 {
@@ -695,7 +699,8 @@ async function e2e_change_passphrase(descriptor, passphrase, new_passphrase, opt
         throw new Error("e2e: not a key descriptor");
     }
     check_new_passphrase(new_passphrase);
-    const iterations = (options && options.iterations) || descriptor.iterations;
+    const iterations = (options && options.iterations) ||
+        Math.max(descriptor.iterations, E2E_DEFAULT_ITERATIONS);
     check_iterations(iterations);
 
     const raw_key = await unwrap_raw_key(descriptor, passphrase);
@@ -757,7 +762,9 @@ async function e2e_encrypt(key, text, context)
  *  empty context rejects, as in e2e_encrypt().
  *
  *  A value that decrypts is a value that this key wrote for this place.
- *  It can be an OLD one: the backend keeps them.
+ *  It can be an OLD one: the backend keeps them. And "" is no proof that
+ *  the user left it empty: the backend can empty a value. An application
+ *  that must know encrypts a text that is never empty (a JSON).
  ***************************************************************************/
 async function e2e_decrypt(key, value, context)
 {
@@ -789,7 +796,8 @@ async function e2e_decrypt(key, value, context)
     } catch(error) {
         throw new Error("e2e: the value does not decrypt");
     }
-    return new TextDecoder().decode(plain);
+    // ignoreBOM keeps a U+FEFF that starts the text: it is part of it
+    return new TextDecoder("utf-8", {ignoreBOM: true}).decode(plain);
 }
 
 /***************************************************************************

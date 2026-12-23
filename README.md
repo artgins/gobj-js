@@ -1302,7 +1302,7 @@ const descriptor2 = await e2e_change_passphrase(
 |---|---|
 | `e2e_create_key(passphrase, {iterations})` | Makes a random data key of 256 bits and wraps it with the passphrase (PBKDF2-HMAC-SHA256, 600 000 iterations by default). Resolves `{descriptor, key}`. Rejects a passphrase of fewer than 12 characters (`E2E_MIN_PASSPHRASE_LENGTH`): `"e2e: a new passphrase has 12 characters at least"` |
 | `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"`, and with `"e2e: not a key descriptor"` for what is not one. The passphrase may have any length |
-| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. The new passphrase has 12 characters at least |
+| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. The new passphrase has 12 characters at least. The new descriptor has 600 000 iterations at least: a lower cost goes up, a higher one stays, and a fourth parameter `{iterations}` sets another |
 | `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""`. The context is required: an empty one rejects with `"e2e: a context is a string that is not empty..."` |
 | `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed. The context is required, as in `e2e_encrypt()` |
 | `e2e_is_value(value)`, `e2e_value_key_id(value)`, `e2e_is_key_descriptor(descriptor)` | The shapes, with no key |
@@ -1338,6 +1338,10 @@ Rules:
   const {n, text} = JSON.parse(await e2e_decrypt(key, node.secret, "notes^n1^secret"));
   // refuse an `n` lower than the last one this device saw
   ```
+- **An empty value is no proof that the user left it empty.** `""` is an
+  `e2e` column with no value, and it decrypts to `""` with no error, so the
+  backend can empty a value. When the application must know, it encrypts a
+  text that is never empty, as the JSON above.
 - Every function that encrypts returns a Promise. A resolved promise is a
   notification of the system: send an event from its `.then()` and do the
   work in the action of the FSM.
