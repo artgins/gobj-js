@@ -9,3 +9,4 @@ export * from "./c_task.js";
 export * from "./c_ievent_cli.js";
 export * from "./command_parser.js";
 export * from "./stats_parser.js";
+export * from "./e2e.js";

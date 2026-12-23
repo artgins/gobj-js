@@ -7,6 +7,71 @@ life between SDK releases. Rule set on 2026-08-28; before it the line had
 drifted to 7.13.x while the SDK was at 7.16.2, which told a consumer nothing
 about which SDK it was built against.
 
+## Unreleased (end-to-end encrypted values)
+
+The key of the end user: values that only their owner reads. It is not in
+7.34.2: it goes in the first version after it.
+
+- **New `e2e.js`: end-to-end encrypted values.** A column of a treedb flagged
+  `e2e` holds a value that the client encrypts and the backend keeps as a
+  text, `e2e:1:<key id>:<nonce>:<ciphertext>`. The backend has no key.
+  `e2e_create_key(passphrase)` makes a random data key and wraps it with the
+  passphrase (Argon2id, 64 MiB of memory, 3 passes, 4 lanes: the option of
+  RFC 9106 for a machine with little memory) in a descriptor with no
+  secret in clear. `e2e_open_key()` opens it on any device,
+  `e2e_change_passphrase()` wraps the same key with another passphrase, and
+  `e2e_encrypt()` / `e2e_decrypt()` write and read a value with AES-256-GCM.
+  A value is bound to its context, so the backend cannot move it to another
+  node. The context is required: `e2e_encrypt()` and `e2e_decrypt()` reject
+  an empty one. A value is not bound to its time: the backend can give back
+  an old value of the same place, and an application that must know the
+  newest one puts a counter inside the text. A lost passphrase is lost data.
+  A new passphrase does not lock out who knows the old one: the data key is
+  the same. The README says what to do when a passphrase leaked.
+  A new passphrase has 12 characters at least (`E2E_MIN_PASSPHRASE_LENGTH`):
+  who has the descriptor tries passphrases offline. The passphrase is hashed
+  in its Unicode form NFC, so the same letters open the descriptor on every
+  device. A value can hold megabytes of text: its shape is read with a loop,
+  not with a regular expression, which ended the stack of the engine from
+  some 2.8 MB on and left a value that nobody could read. A BOM that starts a
+  text comes back with it. Argon2id is not in WebCrypto, so it is JavaScript
+  (`@noble/hashes`): some 0.5 s in a computer and 2 to 3 s in a slow phone,
+  each time that a passphrase is used, and never for a value. It runs with
+  the priority of a background task, so the drawing, the timers and the
+  websocket go on. Two options set another cost, `{memory_kib, passes}`; 19
+  MiB and 2 passes are the least. A change of passphrase takes the cost of
+  today: a descriptor of a lower cost goes up. Every rejection is an
+  `Error` whose message starts with `e2e:`. It needs WebCrypto: `https` or
+  `localhost` in a browser, Node 22 or later. The C side accepts the flag
+  after SDK 7.35.0: an older SDK refuses a schema that uses it. Test:
+  `tests/e2e.test.js`.
+- **Sharing with another user, post-quantum.** A value that several users
+  read is encrypted with a shared key (`e2e_create_shared_key()`), which is
+  given to each user wrapped for its public key (`e2e_share_key()`,
+  `e2e_open_shared_key()`). Each user has an identity for that
+  (`e2e_create_identity()`, `e2e_open_identity()`): a public key to publish,
+  and a private key stored as an e2e value of the user. The wrap uses X25519
+  (WebCrypto) and ML-KEM-768 (FIPS 203) together. The backend carries the
+  wraps and opens none. The key of a user is never given to another.
+  `e2e_open_identity()` checks that the private key is the one of the public
+  key it is given, so the public key of another user is refused.
+  **The backend carries the public keys and the wraps, so it can change
+  them.** Two fingerprints let the users see it, compared by a channel that
+  is not the backend: `e2e_public_key_fingerprint()` (whose key is this;
+  `e2e_share_key()` takes it as `{fingerprint}` and wraps only for the public
+  key of that fingerprint) and `e2e_shared_key_fingerprint()` (do we have the
+  same key). A share with no check of the fingerprints protects from who
+  reads the store, and not from the platform: the README says what an
+  application must show. And nothing of this module protects from who can
+  change the JavaScript that the user loads: the README says that limit too.
+  **Two new libraries are built into `dist/`**: `@noble/post-quantum` 0.8.1
+  (ML-KEM-768) and `@noble/hashes` 2.5.1 (Argon2id), both MIT; the minified
+  ES bundle grows from 175 kB to 245 kB (18.6 kB more, gzipped). See
+  `THIRD-PARTY-NOTICES`. It needs X25519 in WebCrypto: Chrome 133,
+  Firefox 130, Safari 17, Node 22.
+- **`e2e` is a field attribute of the treedb.** `treedb_get_field_desc()`
+  answers `is_e2e: true` for a column flagged `e2e`.
+
 ## 7.34.2 (2026-12-22)
 
 - **`C_TASK`: a task that its owner stops and starts again inside

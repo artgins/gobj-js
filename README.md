@@ -33,6 +33,7 @@ Licensed under the [MIT License](http://www.opensource.org/licenses/mit-license)
 - [Public API](#public-api)
 - [Built-in GClasses](#built-in-gclasses)
 - [TreeDB Helpers](#treedb-helpers)
+- [End-to-end encrypted values (`e2e`)](#end-to-end-encrypted-values-e2e)
 - [Writing a Custom GClass](#writing-a-custom-gclass)
 - [Source Layout](#source-layout)
 
@@ -1250,6 +1251,241 @@ create_template_record(template, kw)        // instantiate from template
 
 ---
 
+## End-to-end encrypted values (`e2e`)
+
+A column of a treedb flagged `e2e` holds a value that only its end user can
+read. The client encrypts it with these functions. The backend keeps the text
+and has no key: it refuses a plain value in such a column, and it cannot
+filter, sort nor check what is inside. The value is a string,
+`e2e:1:<key id>:<nonce>:<ciphertext>`.
+
+The column, in the schema of the treedb (an SDK after 7.35.0):
+
+```c
+'secret': {
+    'header': 'Private notes',
+    'fillspace': 30,
+    'type': 'string',
+    'flag': ['persistent', 'writable', 'e2e']
+}
+```
+
+```javascript
+import {
+    e2e_create_key,
+    e2e_open_key,
+    e2e_change_passphrase,
+    e2e_encrypt,
+    e2e_decrypt,
+    e2e_is_value,
+} from "@yuneta/gobj-js";
+
+// Once for a user: a new key, wrapped by the passphrase
+const {descriptor, key} = await e2e_create_key("correct horse battery staple");
+// `descriptor` is plain JSON with no secret in clear: store it, for example
+// in the node of the user. `key` stays in memory.
+
+// On another device, or after a reload
+const key2 = await e2e_open_key(descriptor, "correct horse battery staple");
+
+// Write and read a value. The context names where the value lives
+const value = await e2e_encrypt(key, "my private note", "notes^n1^secret");
+const text = await e2e_decrypt(key, value, "notes^n1^secret");
+
+// A new passphrase: the values are not encrypted again
+const descriptor2 = await e2e_change_passphrase(
+    descriptor, "correct horse battery staple", "another long passphrase"
+);
+```
+
+| Function | What it does |
+|---|---|
+| `e2e_create_key(passphrase, {memory_kib, passes})` | Makes a random data key of 256 bits and wraps it with the passphrase (Argon2id: 65536 KiB of memory, 3 passes and 4 lanes by default; from 19456 to 262144 KiB and from 2 to 10 passes). Resolves `{descriptor, key}`. Rejects a passphrase of fewer than 12 characters (`E2E_MIN_PASSPHRASE_LENGTH`): `"e2e: a new passphrase has 12 characters at least"` |
+| `e2e_open_key(descriptor, passphrase)` | Resolves the key. Rejects with `"e2e: wrong passphrase"`, and with `"e2e: not a key descriptor"` for what is not one. The passphrase may have any length |
+| `e2e_change_passphrase(descriptor, passphrase, new_passphrase)` | Resolves a new descriptor of the same data key. Keep the old descriptor too, and it is a recovery passphrase. **It does not lock out who knows the old passphrase** (see the rules below). The new passphrase has 12 characters at least. The new descriptor has the default cost at least: a lower cost goes up, a higher one stays, and a fourth parameter `{memory_kib, passes}` sets another |
+| `e2e_encrypt(key, text, context)` | Resolves the value for the column (AES-256-GCM, a random nonce). An empty text gives `""`. The context is required: an empty one rejects with `"e2e: a context is a string that is not empty..."` |
+| `e2e_decrypt(key, value, context)` | Resolves the text. Rejects when the value is of another key, was moved to another context, or its bytes changed. The context is required, as in `e2e_encrypt()` |
+| `e2e_is_value(value)`, `e2e_value_key_id(value)`, `e2e_is_key_descriptor(descriptor)` | The shapes, with no key |
+
+`treedb_get_field_desc(col)` answers `is_e2e: true` for such a column.
+
+Every rejection is an `Error` whose message starts with `e2e:`. No function
+lets a `TypeError` or a `DOMException` of WebCrypto out.
+
+Rules:
+
+- **A lost passphrase is lost data**, when no other descriptor of the data key
+  exists. Nobody else has the key. Say it to the user before the first value.
+- **A new passphrase does not lock out the old one.** The data key does not
+  change, and the backend and its backups keep the old descriptor. Who has
+  that descriptor and the old passphrase reads every value, also those written
+  after the change. If a passphrase leaked, do these steps:
+
+  1. Make a new data key with `e2e_create_key()`.
+  2. Decrypt each value with the old key and encrypt it with the new key.
+  3. If the user has an identity, make a new one and share the keys again.
+
+  The old records of the store stay readable with the old key.
+- **Ask for a long passphrase, of several words.** The descriptor is all that
+  an offline attack needs: who has it (the platform, each backup of it) tries
+  passphrases at its own speed, with no server in between. Argon2id makes
+  each try fill 64 MiB of memory three times, so a graphics card tries few at
+  once. That makes a good passphrase much more expensive to find, and it does
+  not save one that is in a list. The module refuses a new one of fewer than
+  12 characters, and that is a floor, not a measure of strength.
+- **A passphrase takes its time: show a mark of work in progress.**
+  `e2e_create_key()` and `e2e_open_key()` derive a key once (some 0.5 s in a
+  computer, 2 to 3 s in a slow phone), and `e2e_change_passphrase()` twice.
+  The page goes on: the derivation gives its turn to the drawing, the timers
+  and the websocket. Open the key once for a session and keep it in memory:
+  `e2e_encrypt()` and `e2e_decrypt()` do not derive anything. Give a lower
+  cost only for a device that has not the memory:
+
+  ```javascript
+  // The least that the module takes: 19 MiB, 2 passes
+  const {descriptor, key} = await e2e_create_key(passphrase, {memory_kib: 19456, passes: 2});
+  ```
+- **The passphrase is hashed in its Unicode form NFC**, so the same letters
+  open the descriptor on every device: `"caf\u00e9"` and `"cafe\u0301"` are the
+  same passphrase. The length is counted in that form too.
+- **The context is the place of the value**, `<topic>^<id>^<column>`. The
+  backend cannot move a value to another place: it does not decrypt there.
+  Give the same context to `e2e_encrypt()` and to `e2e_decrypt()`.
+  The context must name one place and no other:
+
+  - In a topic with `pkey2s`, one id has several instances. Add the value of
+    the secondary key: `notes^n1^2026-12^secret`. Without it, the backend can
+    exchange the values of two instances.
+  - If one key serves two treedbs that have a topic of the same name, add the
+    name of the treedb.
+  - In a topic whose store hands out the id (`rowid`, `qualified`), the id is
+    not known before the create. Create the node without the value, and write
+    the value with an update. Do not flag such a column `required`.
+- **A value is not bound to its time.** The backend keeps the old values of
+  a place, and it can give one back: it decrypts, because it is a value of
+  that place. When the application must know that a text is the newest one,
+  it puts a counter or a date inside the text:
+
+  ```javascript
+  const value = await e2e_encrypt(key, JSON.stringify({n: 7, text: "my note"}), "notes^n1^secret");
+  const {n, text} = JSON.parse(await e2e_decrypt(key, node.secret, "notes^n1^secret"));
+  // refuse an `n` lower than the last one this device saw
+  ```
+- **An empty value is no proof that the user left it empty.** `""` is an
+  `e2e` column with no value, and it decrypts to `""` with no error, so the
+  backend can empty a value. When the application must know, it encrypts a
+  text that is never empty, as the JSON above.
+- Every function that encrypts returns a Promise. A resolved promise is a
+  notification of the system: send an event from its `.then()` and do the
+  work in the action of the FSM.
+- Never put `key` nor `identity` in a `kw`, in `localStorage` nor in a log.
+  Keep them in the private data of the gobj. The `CryptoKey` of `key` cannot
+  be exported. `identity.mlkem_secret` is the secret itself, in bytes.
+- It needs WebCrypto: a browser in a secure context (`https`, or
+  `localhost`), or Node 22 or later.
+- The values and the descriptors are symmetric with keys of 256 bits, so a
+  quantum computer does not break them.
+
+### Sharing with another user
+
+A value that several users read is encrypted with a **shared key**, and the
+shared key is given to each user wrapped for the public key of that user.
+The backend carries the wraps and opens none. The wrap is post-quantum:
+X25519 and ML-KEM-768 (FIPS 203) together, so it holds while either of the
+two holds.
+
+```javascript
+import {
+    e2e_create_identity,
+    e2e_open_identity,
+    e2e_public_key_fingerprint,
+    e2e_create_shared_key,
+    e2e_share_key,
+    e2e_open_shared_key,
+    e2e_shared_key_fingerprint,
+} from "@yuneta/gobj-js";
+
+// Once for each user: its key pair. Store both parts in the node of the user
+const {public_key, private_key, identity} = await e2e_create_identity(key);
+// public_key: plain JSON, not a secret. private_key: an e2e value of the user.
+
+// On another device
+const identity2 = await e2e_open_identity(key, public_key, private_key);
+
+// Bob reads the fingerprint of his public key to Alice, by a channel that
+// is not the platform (in person, by phone)
+const fingerprint_of_bob = await e2e_public_key_fingerprint(bob_public_key);
+// "3f9a 02c4 7e1b 55d0 9a6c e2f1 0b48 d7a3"
+
+// Alice shares: a shared key, wrapped for each reader (herself too)
+const shared = await e2e_create_shared_key();
+const wrap_alice = await e2e_share_key(shared, alice_public_key);
+const wrap_bob = await e2e_share_key(shared, bob_public_key, {fingerprint: fingerprint_of_bob});
+const value = await e2e_encrypt(shared, "for alice and bob", "rooms^r1^text");
+
+// Bob opens his wrap and reads
+const shared_of_bob = await e2e_open_shared_key(wrap_bob, bob_identity);
+const text = await e2e_decrypt(shared_of_bob, value, "rooms^r1^text");
+
+// Both see the same fingerprint of the shared key, or it is not the same key
+await e2e_shared_key_fingerprint(shared) === await e2e_shared_key_fingerprint(shared_of_bob);
+```
+
+| Function | What it does |
+|---|---|
+| `e2e_create_identity(key)` | Makes the key pair of a user. Resolves `{public_key, private_key, identity}`: the public key is plain JSON to publish, the private key is an e2e value of the user to store |
+| `e2e_open_identity(key, public_key, private_key)` | Resolves the identity, on any device. Rejects with `"e2e: the private key is not the one of this public key"` when the public key is of another user |
+| `e2e_public_key_fingerprint(public_key)` | Resolves the fingerprint of a public key: 32 hex digits in groups of 4. What two users compare to know whose key it is |
+| `e2e_create_shared_key()` | Resolves a key that `e2e_encrypt()` takes and that can be given to others. It is never stored as it is |
+| `e2e_share_key(shared_key, public_key, {fingerprint})` | Resolves the wrap for that user: plain JSON with no secret in clear (about 1.7 kB). The key of a user is refused: only a shared key is given. With `fingerprint`, it wraps only for the public key of that fingerprint: another one rejects with `"e2e: the public key is not the one of the fingerprint"` |
+| `e2e_open_shared_key(wrap, identity)` | Resolves the shared key. Rejects with `"e2e: the shared key is not for this user"` for another user or changed bytes |
+| `e2e_shared_key_fingerprint(shared_key)` | Resolves the fingerprint of a shared key, which says nothing of the key. The users that have it compare it. The key of a user is refused |
+| `e2e_is_public_key(public_key)` | The shape of a public key |
+
+Who can read a shared value is who got a wrap of its key, and a reader can
+give the key to another. To take a user out, make a new shared key, give it
+to the others and write the new values with it: what the user already read
+stays read. Where the application keeps the public keys and the wraps is its
+own choice.
+
+**Who serves the JavaScript can read the values.** The browser loads this
+module, and the page that asks for the passphrase, from the web server of the
+platform. Who can change that bundle can serve one that sends the passphrase.
+So these functions protect from who reads the store: a disk, a backup, an
+operator that looks at the data. They do not protect from who publishes the
+SPA. No function of a page can remove this limit, because the page is what
+would be changed. Say it to the users of the application, and give the right
+to publish the SPA to few people.
+
+**The platform carries the public keys and the wraps, so it can change
+them.** This is the limit of sharing, and no function can remove it, because
+the module does not know who Bob is:
+
+- A backend that gives Alice a public key of its own in the place of Bob's
+  gets the shared key. Against it, Bob reads the fingerprint of his public
+  key to Alice by a channel that is not the platform, and Alice gives it to
+  `e2e_share_key()`. An application that shares must show that fingerprint
+  before the first share with a user.
+- A backend that wraps a key of its own for the public key of Bob makes Bob
+  write with a key the backend has: anybody with a public key can wrap for
+  it, so a wrap that opens is not a wrap of Alice. Against it, Alice and Bob
+  compare the fingerprint of the shared key.
+
+A share with no check of the fingerprints protects from who reads the store
+(a disk, a backup, an operator that looks at the data), and not from a
+platform that changes what it serves. Say which of the two the application
+gives. The key of a user alone, with no sharing, has not this limit, but it
+has the one above, of who serves the JavaScript.
+`e2e_open_identity()` checks the pair, so a user never works with a public
+key that is not its own.
+
+ML-KEM and Argon2id are not in WebCrypto: they come from
+`@noble/post-quantum` and `@noble/hashes` (both MIT), built into `dist/`
+(18.6 kB more, gzipped: the minified ES bundle goes from 47.3 to 65.9 kB). X25519 is of WebCrypto: Chrome 133,
+Firefox 130, Safari 17, Node 22.
+
+---
+
 ## Writing a Custom GClass
 
 ```javascript
@@ -1356,6 +1592,7 @@ kernel/js/gobj-js/
     ├── helpers.js                     ← utilities, JSON, logging (~4 700 LOC)
     ├── c_ievent_cli.js                ← remote service proxy     (~1 600 LOC)
     ├── lib_treedb.js                  ← TreeDB helpers           (~  580 LOC)
+    ├── e2e.js                         ← end-to-end encrypted values (~ 1240 LOC)
     ├── c_timer.js                     ← Timer GClass             (~  390 LOC)
     ├── c_task.js                      ← Task GClass              (~  700 LOC)
     ├── c_yuno.js                      ← Yuno GClass              (~  530 LOC)

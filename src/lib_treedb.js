@@ -268,6 +268,8 @@ const treedb_field_attributes = [ // WARNING check tr_treedb.h to update new typ
     "readable",     // Field readable by user
     "writable",     // Field writable by user implicit "readable"
     "hidden",       // Field hidden to user
+    "e2e",          // Field that only its end user reads: the client encrypts
+                    // it (e2e.js), the backend keeps the text and has no key
     "stats",        // field with stats implicit "readable"
     "rstats",       // field with resettable stats implicit "stats"
     "pstats"        // field with persistent stats implicit "stats"
@@ -316,6 +318,7 @@ function treedb_get_field_desc(col)
         is_required: false,
         is_writable: false,    // Must be explicitly writable
         is_hidden: false,
+        is_e2e: false,         // its value is "e2e:1:...", made by e2e_encrypt()
         default_value: col.default,
         placeholder: col.placeholder,
         fillspace: col.fillspace || 4,
@@ -361,6 +364,9 @@ function treedb_get_field_desc(col)
                     break;
                 case "hidden":
                     field_desc.is_hidden = true;
+                    break;
+                case "e2e":
+                    field_desc.is_e2e = true;
                     break;
             }
         }
