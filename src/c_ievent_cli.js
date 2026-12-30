@@ -25,6 +25,7 @@ import {
     gobj_send_event,
     gobj_post_event,
     gobj_publish_event,
+    gobj_find_subscriber_refusing_event,
     gobj_read_integer_attr,
     gobj_read_str_attr,
     gobj_read_pointer_attr,
@@ -54,6 +55,7 @@ import {
     log_error,
     log_debug,
     log_warning,
+    log_info,
     trace_msg,
     current_timestamp,
     empty_string,
@@ -157,6 +159,8 @@ let PRIVATE_DATA = {
     retry_ms:           0,      // current backoff (0 = none yet); see next_retry()
     retry_ms_before_session: 0, // the backoff the ack reset; see close_for_peer_fault()
     session_since:      0,      // performance.now() of the ack; see close_for_peer_fault()
+    event_refused_at:   null,   // performance.now() of the last warning of refuse_server_event()
+    events_refused:     0,      // refused and not said since that warning
     retry_floor_warned: false,  // see retry_bounds()
 };
 
@@ -784,6 +788,49 @@ function peer_text_shown(text, max)
 }
 
 /***************************************************************
+ *  An event of the server that a subscriber of this link does not
+ *  take in its current state: the event is dropped, for every
+ *  subscriber, and the session stays. Said at most once per
+ *  REFUSED_LOG_INTERVAL_MS, with the number of the ones not said
+ *  since; the rest are said at the close. The same rule as the C
+ *  client. Up to gobj-js 7.36.0 each one was an "Event NOT DEFINED
+ *  in state", an error, in the subscriber.
+ ***************************************************************/
+const REFUSED_LOG_INTERVAL_MS = 10*1000;
+
+function refuse_server_event(gobj, event, subscriber)
+{
+    let priv = gobj.priv;
+
+    const now = performance.now();
+    if(priv.event_refused_at !== null && now - priv.event_refused_at < REFUSED_LOG_INTERVAL_MS) {
+        priv.events_refused++;
+        return;
+    }
+
+    log_warning(`${gobj_short_name(gobj)}: event of the server the yuno does not take now, DROPPED: ` +
+        `ev '${event}', subscriber '${gobj_short_name(subscriber)}', ` +
+        `state '${gobj_current_state(subscriber)}', suppressed ${priv.events_refused}`);
+    priv.event_refused_at = now;
+    priv.events_refused = 0;
+}
+
+/***************************************************************
+ *  The session ended: the refusals that were not said are said,
+ *  once, and the next session starts again
+ ***************************************************************/
+function end_refused_server_events(gobj)
+{
+    let priv = gobj.priv;
+
+    if(priv.events_refused > 0) {
+        log_info(`${gobj_short_name(gobj)}: events of the server dropped, not said: ${priv.events_refused}`);
+    }
+    priv.event_refused_at = null;
+    priv.events_refused = 0;
+}
+
+/***************************************************************
  *      Trace intra event
  ***************************************************************/
 function trace_inter_event(gobj, prefix, iev)
@@ -1165,6 +1212,7 @@ function ac_on_close(gobj, event, kw, src)
     const ws_seq = priv.ws_seq;
 
     set_remote_log_functions(); // clean remote log
+    end_refused_server_events(gobj);
 
     const reason_shown = peer_text_shown(kw.reason === undefined? "" : kw.reason, PEER_FRAME_SHOWN);
 
@@ -1661,6 +1709,17 @@ function ac_on_message(gobj, event, kw, src)
             `ev '${peer_text_shown(iev_event, PEER_NAME_SHOWN)}'`);
         return -1;
     }
+
+    /*
+     *  The event is the server's: one a subscriber does not take now is the
+     *  server's fault, not the yuno's
+     */
+    const subscriber = gobj_find_subscriber_refusing_event(gobj, event_type.event_name);
+    if(subscriber) {
+        refuse_server_event(gobj, event_type.event_name, subscriber);
+        return -1;  // the event dropped, the session stays
+    }
+
     gobj_publish_event(gobj, event_type.event_name, iev_kw);
 
     return 0;

@@ -9,6 +9,14 @@ about which SDK it was built against.
 
 ## Unreleased
 
+- **`C_IEVENT_CLI`: an event of the server that a subscriber does not take now is
+  dropped with a WARNING.** It applies to a message that names no service. Before,
+  the link published it, and the subscriber gave an error for each message,
+  *"Event NOT DEFINED in state"*. Now the link says it at most each 10 seconds,
+  with the number of the events that it did not say. The session stays. The C
+  client does the same. The new function
+  `gobj_find_subscriber_refusing_event(publisher, event)` finds that subscriber,
+  as in C. Test: `tests/ievent_dispatch.test.js`.
 - **`C_IEVENT_CLI`: a subscription to the events of the link itself stays in the
   yuno.** A subscription to all the events (`null`) was refused when the session
   was open: `gobj_subscribe_event()` gave `null`, with no log. And a

@@ -31,6 +31,10 @@
  *        - addressed to a service that is GONE  -> dropped, not published
  *        - addressed to NOBODY                  -> published, as before
  *
+ *      And of the third one, an event that a subscriber does not take in
+ *      its current state is the server's fault: dropped with a WARNING, at
+ *      most one each 10 seconds, and never "Event NOT DEFINED in state".
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -48,6 +52,8 @@ import {
     gobj_subscribe_event,
     gobj_send_event,
     gobj_change_state,
+    gobj_current_state,
+    gobj_find_subscriber_refusing_event,
     register_c_yuno,
     register_c_timer,
     register_c_ievent_cli,
@@ -56,6 +62,7 @@ import {
 
 const YUNO_ROLE = "probe_role";
 const REMOTE_EVENT = "EV_PROBE_TRACK";
+const OTHER_EVENT  = "EV_PROBE_OTHER";    // public in a gclass, unknown to the listener
 
 /*  What each end of the wiring saw, reset before every test.  */
 let seen = {addressed: 0, broadcast: 0};
@@ -88,8 +95,8 @@ beforeAll(() => {
 
     gclass_create(
         C_ADDRESSEE,
-        [[REMOTE_EVENT, event_flag_t.EVF_PUBLIC_EVENT]],
-        [["ST_IDLE", [[REMOTE_EVENT, () => { seen.addressed++; return 0; }, null]]]],
+        [[REMOTE_EVENT, event_flag_t.EVF_PUBLIC_EVENT], [OTHER_EVENT, event_flag_t.EVF_PUBLIC_EVENT]],
+        [["ST_IDLE", [[OTHER_EVENT, () => 0, null], [REMOTE_EVENT, () => { seen.addressed++; return 0; }, null]]]],
         {}, 0, [SDATA_END()], {}, 0, 0, 0, 0
     );
 
@@ -103,7 +110,10 @@ beforeAll(() => {
     gclass_create(
         C_LISTENER,
         [[REMOTE_EVENT, event_flag_t.EVF_PUBLIC_EVENT]],
-        [["ST_IDLE", [[REMOTE_EVENT, () => { seen.broadcast++; return 0; }, null]]]],
+        [
+            ["ST_IDLE", [[REMOTE_EVENT, () => { seen.broadcast++; return 0; }, null]]],
+            ["ST_BUSY", []],
+        ],
         {}, 0, [SDATA_END()], {}, 0, 0, 0, 0
     );
 
@@ -141,7 +151,7 @@ function make_transport(name)
  *  One frame off the wire, addressed to `dst_service` ("" for a
  *  message that names nobody).
  ***************************************************************/
-function deliver(ievent, dst_service)
+function deliver(ievent, dst_service, event = REMOTE_EVENT)
 {
     const kw = {
         __md_iev__: {
@@ -153,7 +163,7 @@ function deliver(ievent, dst_service)
                 src_role:    "remote_role",
                 src_service: "remote_service",
             }],
-            __message__:  [REMOTE_EVENT],
+            __message__:  [event],
             __msg_type__: "__message__",
         },
         id: "A-DEVICE",
@@ -161,7 +171,7 @@ function deliver(ievent, dst_service)
 
     gobj_send_event(ievent, "EV_ON_MESSAGE", {
         url:  "ws://127.0.0.1:1",
-        data: JSON.stringify({event: REMOTE_EVENT, kw: kw}),
+        data: JSON.stringify({event: event, kw: kw}),
     }, ievent);
 }
 
@@ -217,5 +227,50 @@ describe("an inter-event that names no destination", () => {
 
         expect(seen.broadcast).toBe(1);
         expect(seen.addressed).toBe(0);
+    });
+
+    const errors = () => logged.filter(l => /^error/i.test(l) || /NOT DEFINED/.test(l));
+    const refusals = () => logged.filter(l => /does not take now, DROPPED/.test(l));
+
+    test("is dropped with a warning when the subscriber does not declare its event", () => {
+        const ievent = make_transport("t_undeclared");
+        deliver(ievent, "", OTHER_EVENT);
+
+        expect(errors()).toEqual([]);
+        expect(refusals().length).toBe(1);
+        expect(refusals()[0]).toMatch(/^warning/i);
+        expect(refusals()[0]).toMatch(new RegExp(OTHER_EVENT));
+        expect(refusals()[0]).toMatch(/t_undeclared_listener/);
+        expect(refusals()[0]).toMatch(/ST_IDLE/);
+        expect(gobj_current_state(ievent)).toBe("ST_SESSION");
+
+        /*  The session goes on: the next event is heard  */
+        deliver(ievent, "");
+        expect(seen.broadcast).toBe(1);
+    });
+
+    test("and when it does not take it in its state; one warning, the rest counted", () => {
+        const ievent = make_transport("t_busy");
+        const listener = gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT);
+        gobj_change_state(listener, "ST_BUSY");
+        for(let i = 0; i < 5; i++) {
+            deliver(ievent, "");
+        }
+        expect(seen.broadcast).toBe(0);
+        expect(errors()).toEqual([]);
+        expect(refusals().length).toBe(1);
+
+        /*  The close says the ones that were not said  */
+        gobj_send_event(ievent, "EV_ON_CLOSE", {url: "ws://127.0.0.1:1", code: 1000, was_clean: true}, ievent);
+        expect(logged.filter(l => /dropped, not said: 4$/.test(l)).length).toBe(1);
+    });
+
+    test("a subscriber that takes it, or a filter, is not a refusal", () => {
+        const ievent = make_transport("t_takes");
+        expect(gobj_find_subscriber_refusing_event(ievent, REMOTE_EVENT)).toBe(null);
+        const other = gobj_create_pure_child("t_takes_filtered", C_ADDRESSEE, {}, ievent);
+        gobj_change_state(gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT), "ST_BUSY");
+        gobj_subscribe_event(ievent, REMOTE_EVENT, {__filter__: {id: "none"}}, other);
+        expect(gobj_find_subscriber_refusing_event(ievent, REMOTE_EVENT)).not.toBe(other);
     });
 });

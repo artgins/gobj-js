@@ -6390,6 +6390,71 @@ function gobj_publish_event(
     return ret;
 }
 
+/***************************************************************************
+ *  The first subscriber that a publication of `event` by `publisher` would
+ *  reach and that does not take the event in its current state (no action
+ *  for it there, no mt_inject_event): gobj_send_event() would answer it
+ *  "Event NOT DEFINED in state". null when every one takes it, or when it
+ *  cannot be told before publishing (a hook of the publisher that decides
+ *  the publication; a subscription with a __filter__ is not judged).
+ *
+ *  For a gclass that publishes again what a PEER sent (C_IEVENT_CLI): an
+ *  event of a peer that the yuno does not take now is the peer's fault, to
+ *  be refused at the frontier, while the same event sent by our own code
+ *  stays the loud error it is. The C kernel has the same function.
+ *  A COPY of the delivery rules of gobj_publish_event(): a change of those
+ *  rules is made here too.
+ ***************************************************************************/
+function gobj_find_subscriber_refusing_event(publisher, event)
+{
+    if(!publisher || empty_string(event)) {
+        log_error("publisher or event NULL");
+        return null;
+    }
+
+    const gmt = publisher.gclass.gmt;
+    if(gmt.mt_publish_event ||
+        gmt.mt_publication_pre_filter ||
+        gmt.mt_publication_filter
+    ) {
+        return null;
+    }
+
+    for(const subs of publisher.dl_subscriptions) {
+        const subscriber = subs.subscriber;
+        if(!subscriber || gobj_is_destroying(subscriber)) {
+            continue;
+        }
+        if(!(empty_string(subs.event) || strcasecmp(subs.event, event) === 0)) {
+            continue;
+        }
+        if(json_size(subs.__filter__) > 0) {
+            continue;
+        }
+
+        const ev_ = gobj_event_type(subscriber, event, true);
+        if(ev_ && (ev_.event_flag & event_flag_t.EVF_SYSTEM_EVENT) &&
+            !gobj_has_event(subscriber, ev_.event_name, 0)
+        ) {
+            continue;   // not sent to it
+        }
+
+        const event_name = empty_string(subs.renamed_event)? event : subs.renamed_event;
+        if(!subscriber.current_state) {
+            continue;   // gobj_send_event() says it
+        }
+        if(_find_event_action(subscriber.current_state, event_name)) {
+            continue;
+        }
+        if(subscriber.gclass.gmt.mt_inject_event) {
+            continue;
+        }
+        return subscriber;
+    }
+
+    return null;
+}
+
 /************************************************************
  *  Exec gobj command. Return a webix
  ************************************************************/
@@ -6627,6 +6692,7 @@ export {
     gobj_list_subscriptions,
     gobj_find_subscribings,
     gobj_publish_event,
+    gobj_find_subscriber_refusing_event,
     gobj_command,
     gobj_stats,
 };
