@@ -15,6 +15,8 @@ about which SDK it was built against.
   subscription to `EV_ON_OPEN`, `EV_ON_CLOSE`, `EV_ON_OPEN_ERROR` or
   `EV_ON_ID_NAK` went to the backend too. Now both stay in the yuno, as in the C
   client. A subscription to an event of the backend goes to it, as before.
+- **`C_IEVENT_CLI`: `EV_ON_MESSAGE` is not an output event any more**, as in the C
+  client. The gclass never published it: it is the message of its websocket.
 
 ## 7.36.0 (2026-12-23)
 
