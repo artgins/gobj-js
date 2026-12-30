@@ -46,6 +46,7 @@ import {
     gobj_has_event,
     gobj_find_event_type,
     gobj_find_service,
+    gobj_gclass_name,
     gobj_change_state,
     gobj_read_bool_attr,
 
@@ -161,6 +162,8 @@ let PRIVATE_DATA = {
     session_since:      0,      // performance.now() of the ack; see close_for_peer_fault()
     event_refused_at:   null,   // performance.now() of the last warning of refuse_server_event()
     events_refused:     0,      // refused and not said since that warning
+    subscription_refused_at: null,  // the same, of ac_subscription_refused()
+    subscriptions_refused:  0,
     retry_floor_warned: false,  // see retry_bounds()
 };
 
@@ -817,7 +820,8 @@ function refuse_server_event(gobj, event, subscriber)
 
 /***************************************************************
  *  The session ended: the refusals that were not said are said,
- *  once, and the next session starts again
+ *  once, and the next session starts again. The same for the
+ *  subscriptions the server refused
  ***************************************************************/
 function end_refused_server_events(gobj)
 {
@@ -828,6 +832,13 @@ function end_refused_server_events(gobj)
     }
     priv.event_refused_at = null;
     priv.events_refused = 0;
+
+    if(priv.subscriptions_refused > 0) {
+        log_info(`${gobj_short_name(gobj)}: subscriptions refused by the server, not said: ` +
+            `${priv.subscriptions_refused}`);
+    }
+    priv.subscription_refused_at = null;
+    priv.subscriptions_refused = 0;
 }
 
 /***************************************************************
@@ -1009,7 +1020,8 @@ function send_identity_card(gobj)
         "id": node_uuid(),
         "user_agent": typeof window !== "undefined" ? window.navigator.userAgent : "",
         "language": typeof window !== "undefined" ? window.navigator.language : "",
-        "required_services": required_services
+        "required_services": required_services,
+        "takes_subscription_refusals": true     // EV_SUBSCRIPTION_REFUSED (7.45.0+)
     };
 
     /*
@@ -1760,6 +1772,50 @@ function ac_mt_command(gobj, event, kw, src)
 }
 
 /***************************************************************************
+ *  The server refused a subscription of this link, and says why
+ *  ({event, service, cause, filter}, see EV_SUBSCRIPTION_REFUSED in
+ *  msg_ievent.h of the C kernel): its events will not come. Said at most
+ *  once per REFUSED_LOG_INTERVAL_MS (a view can hold thousands), and
+ *  handed to the service that subscribed, if it has the event public: a
+ *  view can say which data will not update. The subscription is kept, and
+ *  asked again in the next session. The C client does the same.
+ ***************************************************************************/
+function ac_subscription_refused(gobj, event, kw, src)
+{
+    let priv = gobj.priv;
+
+    const event_id = msg_iev_get_stack(gobj, kw, IEVENT_STACK_ID, false);
+    const dst_service = event_id? event_id.dst_service : "";
+    const subscriber = (typeof dst_service === "string")? dst_service : "";
+
+    const now = performance.now();
+    if(priv.subscription_refused_at !== null &&
+            now - priv.subscription_refused_at < REFUSED_LOG_INTERVAL_MS) {
+        priv.subscriptions_refused++;
+    } else {
+        const shown = (text) => {
+            return peer_text_shown((typeof text === "string")? text : "", PEER_NAME_SHOWN);
+        };
+        log_warning(`${gobj_short_name(gobj)}: the server refused a subscription, its events will not come: ` +
+            `ev '${shown(kw.event)}', service '${shown(kw.service)}', cause '${shown(kw.cause)}', ` +
+            `subscriber '${shown(subscriber)}', suppressed ${priv.subscriptions_refused}`);
+        priv.subscription_refused_at = now;
+        priv.subscriptions_refused = 0;
+    }
+
+    /*
+     *  Never to a transport: the event is public in all of them
+     */
+    const gobj_subscriber = empty_string(subscriber)? null : gobj_find_service(subscriber, false);
+    if(gobj_subscriber &&
+            gobj_gclass_name(gobj_subscriber) !== GCLASS_NAME &&
+            gobj_has_event(gobj_subscriber, event, event_flag_t.EVF_PUBLIC_EVENT)) {
+        return gobj_send_event(gobj_subscriber, event, kw, gobj);
+    }
+    return 0;
+}
+
+/***************************************************************************
  *  remote asking for play yuno
  ***************************************************************************/
 function ac_play_yuno(gobj, event, kw, src)
@@ -1840,6 +1896,7 @@ function create_gclass(gclass_name)
         ["EV_ON_MESSAGE",           ac_on_message,          null],
         ["EV_MT_STATS",             ac_mt_stats,            null],
         ["EV_MT_COMMAND",           ac_mt_command,          null],
+        ["EV_SUBSCRIPTION_REFUSED", ac_subscription_refused, null],
         ["EV_ON_CLOSE",             ac_on_close,            "ST_DISCONNECTED"],
         [null, null, null]
     ];
@@ -1861,6 +1918,7 @@ function create_gclass(gclass_name)
 
         ["EV_MT_STATS",             event_flag_t.EVF_PUBLIC_EVENT],
         ["EV_MT_COMMAND",           event_flag_t.EVF_PUBLIC_EVENT],
+        ["EV_SUBSCRIPTION_REFUSED", event_flag_t.EVF_PUBLIC_EVENT],     // the answer to a subscription refused
 
         ["EV_ON_OPEN",              event_flag_t.EVF_OUTPUT_EVENT|event_flag_t.EVF_NO_WARN_SUBS],
         ["EV_ON_CLOSE",             event_flag_t.EVF_OUTPUT_EVENT|event_flag_t.EVF_NO_WARN_SUBS],

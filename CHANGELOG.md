@@ -9,6 +9,16 @@ about which SDK it was built against.
 
 ## Unreleased
 
+- **`C_IEVENT_CLI`: a subscription that the server refuses is told.** The link
+  has too many subscriptions, it is too big, the user has no permission, or the
+  service does not publish that event: the server now says it with
+  `EV_SUBSCRIPTION_REFUSED` (`{event, service, cause, filter}`). The transport
+  writes a WARNING, at most one each 10 seconds, and gives the event to the
+  service that subscribed, if it declares the event as public, so a view can say
+  which data does not update. Before, the events did not come and nothing said why.
+  The identity card says `takes_subscription_refusals`, and the server tells
+  only a client that says so. It needs the C kernel after 7.44.5. Test:
+  `tests/ievent_subscription_refused.test.js`.
 - **`C_IEVENT_CLI`: an event of the server that no subscriber takes now is
   dropped with a WARNING.** It applies to a message that names no service. If one
   subscriber takes the event, the link publishes it. Before,
