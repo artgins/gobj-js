@@ -72,6 +72,11 @@ describe("a page with no WebCrypto (http, not localhost)", () => {
 });
 
 describe("the shape of a value, as the backend checks it", () => {
+    const NONCE = "AAAAAAAAAAAAAAAA";
+    const CIPHER = "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=";
+    const ID_64 = "0123456789abcdef".repeat(4);
+    const E2E_1 = `e2e:1:a1b2c3d4:${NONCE}:${CIPHER}`;
+
     test("the values the C test takes", () => {
         expect(e2e_is_value(
             "e2e:1:a1b2c3d4:AAAAAAAAAAAAAAAA:QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="
@@ -79,14 +84,29 @@ describe("the shape of a value, as the backend checks it", () => {
         expect(e2e_is_value(
             "e2e:1:a1b2c3d4:BBBBBBBBBBBBBBBB:MTIzNDU2Nzg5MDEyMzQ1Njc4OTAxMjM0NTY3OA=="
         )).toBe(true);
+        expect(e2e_is_value(`e2e:1:${ID_64}:${NONCE}:${CIPHER}`)).toBe(true);
     });
 
-    test("the values the C test refuses", () => {
-        expect(e2e_is_value("my plain secret")).toBe(false);
-        expect(e2e_is_value("e2e:1:a1b2c3d4:short:QUJD")).toBe(false);
-        expect(e2e_is_value(
-            "e2e:2:a1b2c3d4:AAAAAAAAAAAAAAAA:QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="
-        )).toBe(false);
+    test.each([
+        ["a plain text",                            "my plain secret"],
+        ["a plain text after an encrypted value",   `${E2E_1} my plain secret`],
+        ["a plain text after a ':'",                `${E2E_1}:my plain secret`],
+        ["a plain text before an encrypted value",  `my plain secret ${E2E_1}`],
+        ["a plain text as the key id",              `e2e:1:my plain secret:${NONCE}:${CIPHER}`],
+        ["a plain text as the ciphertext",          `e2e:1:a1b2c3d4:${NONCE}:my plain secret, of 28 bytes`],
+        ["a nonce too short",                       `e2e:1:a1b2c3d4:short:${CIPHER}`],
+        ["a nonce too long",                        `e2e:1:a1b2c3d4:${NONCE}AAAA:${CIPHER}`],
+        ["another version",                         `e2e:2:a1b2c3d4:${NONCE}:${CIPHER}`],
+        ["no key id",                               `e2e:1::${NONCE}:${CIPHER}`],
+        ["a key id of 65",                          `e2e:1:${ID_64}x:${NONCE}:${CIPHER}`],
+        ["no ciphertext",                           `e2e:1:a1b2c3d4:${NONCE}:`],
+        ["a ciphertext shorter than its tag",       `e2e:1:a1b2c3d4:${NONCE}:QUJDREVGR0hJSktMTU5P`],
+        ["a ciphertext that is not base64",         `e2e:1:a1b2c3d4:${NONCE}:QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo`],
+    ])("the values the C test refuses: %s", (what, value) => {
+        expect(e2e_is_value(value)).toBe(false);
+    });
+
+    test("what is not a value at all", () => {
         expect(e2e_is_value(7)).toBe(false);
         expect(e2e_is_value("")).toBe(false);
         expect(e2e_is_value(null)).toBe(false);
