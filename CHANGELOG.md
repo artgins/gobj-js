@@ -17,6 +17,22 @@ about which SDK it was built against.
   client. A subscription to an event of the backend goes to it, as before.
 - **`C_IEVENT_CLI`: `EV_ON_MESSAGE` is not an output event any more**, as in the C
   client. The gclass never published it: it is the message of its websocket.
+- **`C_IEVENT_CLI`: a subscriber of `EV_ON_CLOSE` can stop, restart or destroy
+  the link in that event.** A start that follows a stop in the same turn
+  publishes the `EV_ON_CLOSE` of the old session first. If a subscriber stopped
+  the link in that event, the start opened a socket for a stopped link. If the
+  subscriber restarted it, the link opened two sockets, and one of them stayed
+  open with no owner. A link that a subscriber restarted in the `EV_ON_CLOSE` of
+  a cut also armed the retry. That retry replaced the new socket if the socket
+  was still connecting. Test: `tests/ievent_restart.test.js`.
+- **`gobj_publish_event()`: a subscription removed during the publication gets
+  nothing.** When a subscriber removed the subscription of another one that the
+  publication did not reach yet, that one received the event. Now it does not,
+  as in C. Test: `tests/publish_filter.test.js`.
+- **`gobj_destroy()` and `gobj_stop()`: a gobj that destroys itself in its own
+  `mt_pause()` or `mt_stop()` is taken apart once.** The destroy or the stop
+  that called the method went on with a destroyed gobj, and `mt_destroy()` ran
+  twice. Now it ends there, as in C. Test: `tests/destroy_stops.test.js`.
 
 ## 7.36.0 (2026-12-23)
 

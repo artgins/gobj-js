@@ -250,6 +250,7 @@ function mt_start(gobj)
          *  so the old session ends (EV_ON_CLOSE published, FSM back in
          *  ST_DISCONNECTED) before the new socket can open.
          */
+        const ws_seq = priv.ws_seq;
         gobj_send_event(
             gobj,
             "EV_ON_CLOSE",
@@ -259,6 +260,14 @@ function mt_start(gobj)
             },
             gobj
         );
+        if(!gobj_is_running(gobj) || priv.ws_seq !== ws_seq) {
+            /*
+             *  A subscriber of that EV_ON_CLOSE stopped the link, or
+             *  destroyed it, or stopped and started it (that start made
+             *  its own socket): this start has nothing left to do.
+             */
+            return 0;
+        }
         clear_timeout(priv.gobj_timer);
     }
 
@@ -1153,6 +1162,8 @@ function ac_on_close(gobj, event, kw, src)
         return 0;
     }
 
+    const ws_seq = priv.ws_seq;
+
     set_remote_log_functions(); // clean remote log
 
     const reason_shown = peer_text_shown(kw.reason === undefined? "" : kw.reason, PEER_FRAME_SHOWN);
@@ -1254,7 +1265,11 @@ function ac_on_close(gobj, event, kw, src)
         );
     }
 
-    if(gobj_is_running(gobj)) {
+    /*
+     *  Not when a subscriber stopped and started the link in the event just
+     *  published: that start already made the next socket.
+     */
+    if(gobj_is_running(gobj) && priv.ws_seq === ws_seq) {
         set_timeout(priv.gobj_timer, next_retry(gobj));
     }
 

@@ -15,13 +15,17 @@
  *      Now each socket carries its sequence number, a stale one is
  *      ignored, and mt_start() ends the old session itself.
  *
+ *      A subscriber of the EV_ON_CLOSE that ends the old session can stop
+ *      the link, destroy it, or stop and start it: the start that published
+ *      it makes no socket then.
+ *
  *      And the subscriptions that are only local: to all the events, and
  *      to the events of the link itself.
  *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
-import { describe, test, expect, beforeAll, vi } from "vitest";
+import { describe, test, expect, beforeAll, afterAll, vi } from "vitest";
 import {
     SDATA_END,
     event_flag_t,
@@ -32,6 +36,7 @@ import {
     gobj_create_pure_child,
     gobj_start,
     gobj_stop,
+    gobj_destroy,
     gobj_subscribe_event,
     gobj_unsubscribe_event,
     gobj_current_state,
@@ -78,6 +83,7 @@ class FakeWebSocket {
 }
 
 const published = [];
+let on_close = null;        // what the listener does in its next EV_ON_CLOSE
 let yuno = null;
 
 beforeAll(() => {
@@ -94,7 +100,15 @@ beforeAll(() => {
         [["EV_ON_OPEN", 0], ["EV_ON_CLOSE", 0], ["EV_ON_OPEN_ERROR", 0]],
         [["ST_IDLE", [
             ["EV_ON_OPEN",       (g, ev) => { published.push(ev); return 0; }, null],
-            ["EV_ON_CLOSE",      (g, ev) => { published.push(ev); return 0; }, null],
+            ["EV_ON_CLOSE",      (g, ev) => {
+                published.push(ev);
+                const fn = on_close;
+                on_close = null;
+                if(fn) {
+                    fn();
+                }
+                return 0;
+            }, null],
             ["EV_ON_OPEN_ERROR", (g, ev) => { published.push(ev); return 0; }, null],
         ]]],
         {}, 0, [SDATA_END()], {}, 0, 0, 0, 0
@@ -439,3 +453,107 @@ describe("C_IEVENT_CLI stopped and started in the same turn", () => {
     });
 });
 
+describe("C_IEVENT_CLI: what a subscriber does in the EV_ON_CLOSE", () => {
+    const errors = [];
+
+    beforeAll(() => {
+        set_log_callback((level, msg) => {
+            if(level === "error") {
+                errors.push(String(msg));
+            }
+        });
+    });
+
+    afterAll(() => {
+        set_log_callback(() => {});
+    });
+
+    function make_link_in_session(name)
+    {
+        const ievent = gobj_create_service(name, "C_IEVENT_CLI", {
+            remote_yuno_role:    "remote_role",
+            remote_yuno_service: "remote_service",
+            url:                 "ws://first",
+        }, yuno);
+        const listener = gobj_create_service(name + "_listener", "C_PROBE_LINK_LISTENER", {}, yuno);
+        gobj_start(listener);
+        gobj_subscribe_event(ievent, null, {}, listener);
+        gobj_start(ievent);
+        const ws = sockets[sockets.length - 1];
+        into_session(ievent, ws);
+        published.length = 0;
+        errors.length = 0;
+        return [ievent, ws];
+    }
+
+    test("a restart whose EV_ON_CLOSE stops the link makes no socket", () => {
+        const [ievent] = make_link_in_session("link_ends1");
+        gobj_stop(ievent);
+        const n_sockets = sockets.length;
+        on_close = () => {
+            gobj_stop(ievent);
+        };
+        gobj_start(ievent);
+        expect(published).toEqual(["EV_ON_CLOSE"]);
+        expect(sockets.length).toBe(n_sockets);
+        expect(ievent.priv.websocket).toBe(null);
+        expect(errors).toEqual([]);
+    });
+
+    test("a restart whose EV_ON_CLOSE restarts the link makes one socket", () => {
+        const [ievent] = make_link_in_session("link_ends2");
+        gobj_stop(ievent);
+        const n_sockets = sockets.length;
+        on_close = () => {
+            gobj_stop(ievent);
+            gobj_write_str_attr(ievent, "url", "ws://second");
+            gobj_start(ievent);
+        };
+        gobj_start(ievent);
+        expect(published).toEqual(["EV_ON_CLOSE"]);
+        expect(sockets.length).toBe(n_sockets + 1);
+        expect(sockets[n_sockets].url).toBe("ws://second");
+        expect(ievent.priv.websocket).toBe(sockets[n_sockets]);
+        into_session(ievent, sockets[n_sockets]);
+        gobj_stop(ievent);
+        expect(errors).toEqual([]);
+    });
+
+    test("a restart whose EV_ON_CLOSE destroys the link makes no socket", () => {
+        const [ievent] = make_link_in_session("link_ends3");
+        gobj_stop(ievent);
+        const n_sockets = sockets.length;
+        on_close = () => {
+            gobj_stop(ievent);
+            gobj_destroy(ievent);
+        };
+        gobj_start(ievent);
+        expect(sockets.length).toBe(n_sockets);
+        /*  The destroy under its own publication is said, and nothing else.  */
+        expect(errors.length).toBe(1);
+        expect(errors[0]).toMatch(/Destroying a gobj while its tree is publishing/);
+    });
+
+    test("a link restarted in the EV_ON_CLOSE of a cut makes one socket", async () => {
+        vi.useFakeTimers({toFake: ["setTimeout", "clearTimeout", "performance"]});
+        try {
+            const [ievent, ws] = make_link_in_session("link_ends4");
+            const n_sockets = sockets.length;
+            on_close = () => {
+                gobj_stop(ievent);
+                gobj_start(ievent);
+            };
+            ws.fire_close();
+            expect(sockets.length).toBe(n_sockets + 1);
+
+            /*  And no retry replaces it while it connects.  */
+            await vi.advanceTimersByTimeAsync(60*1000);
+            expect(sockets.length).toBe(n_sockets + 1);
+            expect(ievent.priv.websocket).toBe(sockets[n_sockets]);
+            gobj_stop(ievent);
+            expect(errors).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

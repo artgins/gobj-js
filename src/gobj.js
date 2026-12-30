@@ -105,6 +105,13 @@ const frame_kind_t = Object.freeze({
 });
 let __dispatch_top__ = null;    // innermost dispatch in progress
 
+/*
+ *  The mark of a subscription already removed. A publication in progress
+ *  walks a copy of the list, and it must not deliver to one that an earlier
+ *  subscriber removed. A symbol: no dump and no walk of the keys shows it.
+ */
+const SUBS_REMOVED = Symbol("subs_removed");
+
 /**************************************************************************
  *              SData - Structured Data
  **************************************************************************/
@@ -2792,13 +2799,27 @@ function gobj_destroy(gobj)
      *  its children there, since that path carries the same
      *  destroying guard.
      *--------------------------------------------------------*/
-    if(gobj.playing) {
-        log_error(`Destroying a PLAYING gobj: ${gobj_full_name(gobj)}`);
-        gobj_pause(gobj);
-    }
-    if(gobj.running) {
-        log_error(`Destroying a RUNNING gobj: ${gobj_full_name(gobj)}`);
-        gobj_stop(gobj);
+    if(gobj.playing || gobj.running) {
+        /*
+         *  Its mt_pause() / mt_stop() can destroy it: then that destroy did
+         *  all the work, and there is nothing left to do here. As in C.
+         */
+        const frame = push_dispatch_frame(gobj, "gobj_destroy", frame_kind_t.FRAME_WATCH);
+        try {
+            if(gobj.playing) {
+                log_error(`Destroying a PLAYING gobj: ${gobj_full_name(gobj)}`);
+                gobj_pause(gobj);
+            }
+            if(!frame.destroyed && gobj.running) {
+                log_error(`Destroying a RUNNING gobj: ${gobj_full_name(gobj)}`);
+                gobj_stop(gobj);
+            }
+        } finally {
+            pop_dispatch_frame(frame);
+        }
+        if(frame.destroyed) {
+            return;
+        }
     }
 
     gobj.obflag |= obflag_t.obflag_destroying;
@@ -3117,7 +3138,15 @@ function gobj_stop(gobj)
     if(gobj.playing) {
         // It's auto-stopping but display error (magic but warn!).
         log_warning(`${gobj_short_name(gobj)}: GObj stopping without previous pause`);
-        gobj_pause(gobj);
+        const frame = push_dispatch_frame(gobj, "gobj_pause", frame_kind_t.FRAME_WATCH);
+        try {
+            gobj_pause(gobj);
+        } finally {
+            pop_dispatch_frame(frame);
+        }
+        if(frame.destroyed) {
+            return 0;   // its pause ended it: nothing left to stop
+        }
     }
 
     let tracea = __trace_gobj_start_stop__(gobj);
@@ -5649,6 +5678,7 @@ function _delete_subscription(
     let idx = _get_subs_idx(publisher.dl_subscriptions, subs);
 
     if(idx >= 0) {
+        subs[SUBS_REMOVED] = true;
         json_array_remove(publisher.dl_subscriptions, idx);
     } else {
         log_error(`${gobj_short_name(gobj)}: subscription in publisher not found`);
@@ -6150,6 +6180,9 @@ function gobj_publish_event(
                      *  Same trap as the `__filter__` guard below.  */
                     continue;
                 }
+            }
+            if(subs[SUBS_REMOVED]) {
+                continue;   // removed by an earlier subscriber of this publication
             }
             let subscriber = kw_get_pointer(publisher, subs, "subscriber", null, kw_flag_t.KW_REQUIRED);
             if(!(subscriber && !gobj_is_destroying(subscriber))) {

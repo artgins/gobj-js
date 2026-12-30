@@ -31,6 +31,7 @@ import {
     gobj_start,
     gobj_destroy,
     gobj_subscribe_event,
+    gobj_unsubscribe_event,
     gobj_publish_event,
     event_flag_t,
 } from "../src/index.js";
@@ -123,6 +124,104 @@ describe("__filter__ on a subscription", () => {
         expect(arrivals).toEqual(["anything"]);
 
         gobj_destroy(sub);
+        gobj_destroy(pub);
+    });
+});
+
+describe("a subscription removed during the publication", () => {
+    /*  What each subscriber does when the event arrives, by name  */
+    const on_event = new Map();
+    const got = [];
+
+    beforeAll(() => {
+        gclass_create(
+            "C_TEST_SUB_ACTS",
+            [["EV_NODE_DELETED", 0]],
+            [["ST_IDLE", [["EV_NODE_DELETED", (gobj) => {
+                got.push(gobj_name(gobj));
+                const fn = on_event.get(gobj_name(gobj));
+                if(fn) {
+                    fn();
+                }
+                return 0;
+            }, 0]]]],
+            {}, null, [SDATA_END()], {}, null, null, null, 0
+        );
+    });
+
+    test("one not reached yet gets nothing, the rest get theirs", () => {
+        got.length = 0;
+        on_event.clear();
+        const pub = gobj_create("pub_rm1", "C_TEST_PUB", {}, yuno);
+        const subs = ["a", "b", "c"].map(
+            name => gobj_create(name, "C_TEST_SUB_ACTS", {}, yuno)
+        );
+        gobj_start(pub);
+        for(const sub of subs) {
+            gobj_start(sub);
+            gobj_subscribe_event(pub, "EV_NODE_DELETED", {}, sub);
+        }
+        on_event.set("a", () => {
+            gobj_unsubscribe_event(pub, "EV_NODE_DELETED", {}, subs[1]);
+        });
+
+        gobj_publish_event(pub, "EV_NODE_DELETED", {});
+        expect(got).toEqual(["a", "c"]);
+
+        subs.forEach(gobj_destroy);
+        gobj_destroy(pub);
+    });
+
+    test("one removed and made again gets the next publication, not this one", () => {
+        got.length = 0;
+        on_event.clear();
+        const pub = gobj_create("pub_rm2", "C_TEST_PUB", {}, yuno);
+        const subs = ["a", "b"].map(
+            name => gobj_create(name, "C_TEST_SUB_ACTS", {}, yuno)
+        );
+        gobj_start(pub);
+        for(const sub of subs) {
+            gobj_start(sub);
+            gobj_subscribe_event(pub, "EV_NODE_DELETED", {}, sub);
+        }
+        on_event.set("a", () => {
+            gobj_unsubscribe_event(pub, "EV_NODE_DELETED", {}, subs[1]);
+            gobj_subscribe_event(pub, "EV_NODE_DELETED", {}, subs[1]);
+        });
+
+        gobj_publish_event(pub, "EV_NODE_DELETED", {});
+        expect(got).toEqual(["a"]);
+
+        on_event.clear();
+        got.length = 0;
+        gobj_publish_event(pub, "EV_NODE_DELETED", {});
+        expect(got).toEqual(["a", "b"]);
+
+        subs.forEach(gobj_destroy);
+        gobj_destroy(pub);
+    });
+
+    test("one that removes itself got its event, and the next one gets it too", () => {
+        got.length = 0;
+        on_event.clear();
+        const pub = gobj_create("pub_rm3", "C_TEST_PUB", {}, yuno);
+        const subs = ["a", "b"].map(
+            name => gobj_create(name, "C_TEST_SUB_ACTS", {}, yuno)
+        );
+        gobj_start(pub);
+        for(const sub of subs) {
+            gobj_start(sub);
+            gobj_subscribe_event(pub, "EV_NODE_DELETED", {}, sub);
+        }
+        on_event.set("a", () => {
+            gobj_unsubscribe_event(pub, "EV_NODE_DELETED", {}, subs[0]);
+        });
+
+        gobj_publish_event(pub, "EV_NODE_DELETED", {});
+        gobj_publish_event(pub, "EV_NODE_DELETED", {});
+        expect(got).toEqual(["a", "b", "b"]);
+
+        subs.forEach(gobj_destroy);
         gobj_destroy(pub);
     });
 });

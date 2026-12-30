@@ -12,6 +12,9 @@
  *
  *      These tests pin the ORDER, which is the only thing keeping the
  *      rescue alive, and that the complaint stays loud.
+ *
+ *      And the rescue runs code of the gclass, which can destroy the gobj:
+ *      then the destroy that called it has nothing left to do.
  ***********************************************************************/
 import { describe, test, expect, beforeAll } from "vitest";
 import {
@@ -23,6 +26,7 @@ import {
     gobj_create_yuno,
     gobj_create,
     gobj_start,
+    gobj_stop,
     gobj_play,
     gobj_destroy,
     gobj_is_running,
@@ -67,8 +71,28 @@ beforeAll(() => {
         yuno_attrs, {}, null, null, null, 0);
     gclass_create("C_TEST_LIFECYCLE", [], [["ST_IDLE", []]], gmt, null,
         [SDATA_END()], {}, null, null, null, 0);
+    gclass_create("C_TEST_ENDS_ITSELF", [], [["ST_IDLE", []]], {
+        mt_pause: (gobj) => {
+            calls.push("mt_pause");
+            if(ends_in === "mt_pause") {
+                gobj_destroy(gobj);
+            }
+            return 0;
+        },
+        mt_stop: (gobj) => {
+            calls.push("mt_stop");
+            if(ends_in === "mt_stop") {
+                gobj_destroy(gobj);
+            }
+            return 0;
+        },
+        mt_destroy: () => { calls.push("mt_destroy"); }
+    }, null, [SDATA_END()], {}, null, null, null, 0);
     yuno = gobj_create_yuno("test_yuno", "C_TEST_YUNO", {});
 });
+
+/*  The framework method where a C_TEST_ENDS_ITSELF destroys itself  */
+let ends_in = "";
 
 describe("gobj_destroy on a live gobj", () => {
     test("a RUNNING gobj is stopped: mt_stop runs, and before mt_destroy", () => {
@@ -112,5 +136,46 @@ describe("gobj_destroy on a live gobj", () => {
 
         expect(calls).toEqual(["mt_destroy"]);
         expect(logged).toEqual([]);
+    });
+});
+
+describe("a gobj that destroys itself in its own pause or stop", () => {
+    function make_one(name)
+    {
+        const gobj = gobj_create(name, "C_TEST_ENDS_ITSELF", {}, yuno);
+        gobj_start(gobj);
+        gobj_play(gobj);
+        calls.length = 0;
+        logged.length = 0;
+        return gobj;
+    }
+
+    test("destroyed in its mt_stop: it is taken apart once", () => {
+        ends_in = "mt_stop";
+        const gobj = make_one("ends_in_stop");
+        gobj_destroy(gobj);
+        expect(calls).toEqual(["mt_pause", "mt_stop", "mt_destroy"]);
+        expect(logged.length).toBe(2);
+        expect(logged[0]).toMatch(/Destroying a PLAYING gobj/);
+        expect(logged[1]).toMatch(/Destroying a RUNNING gobj/);
+    });
+
+    test("destroyed in its mt_pause: the stop is the one of that destroy", () => {
+        ends_in = "mt_pause";
+        const gobj = make_one("ends_in_pause");
+        gobj_destroy(gobj);
+        expect(calls).toEqual(["mt_pause", "mt_stop", "mt_destroy"]);
+        expect(logged.length).toBe(2);
+        expect(logged[0]).toMatch(/Destroying a PLAYING gobj/);
+        expect(logged[1]).toMatch(/Destroying a RUNNING gobj/);
+    });
+
+    test("a stop whose auto-pause destroys the gobj does not stop it again", () => {
+        ends_in = "mt_pause";
+        const gobj = make_one("ends_in_auto_pause");
+        expect(gobj_stop(gobj)).toBe(0);
+        expect(calls).toEqual(["mt_pause", "mt_stop", "mt_destroy"]);
+        expect(logged.length).toBe(1);
+        expect(logged[0]).toMatch(/Destroying a RUNNING gobj/);
     });
 });
