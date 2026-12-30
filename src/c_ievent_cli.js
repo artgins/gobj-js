@@ -788,9 +788,9 @@ function peer_text_shown(text, max)
 }
 
 /***************************************************************
- *  An event of the server that a subscriber of this link does not
- *  take in its current state: the event is dropped, for every
- *  subscriber, and the session stays. Said at most once per
+ *  An event of the server that no subscriber of this link takes
+ *  in its current state: the event is dropped, and the session
+ *  stays. Said at most once per
  *  REFUSED_LOG_INTERVAL_MS, with the number of the ones not said
  *  since; the rest are said at the close. The same rule as the C
  *  client. Up to gobj-js 7.36.0 each one was an "Event NOT DEFINED
@@ -1711,7 +1711,7 @@ function ac_on_message(gobj, event, kw, src)
     }
 
     /*
-     *  The event is the server's: one a subscriber does not take now is the
+     *  The event is the server's: one that no subscriber takes now is the
      *  server's fault, not the yuno's
      */
     const subscriber = gobj_find_subscriber_refusing_event(gobj, event_type.event_name);

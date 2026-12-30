@@ -583,7 +583,7 @@ gobj_write_str_attr    (gobj, name, value)
 // Sending
 gobj_send_event(gobj, event, kw, src)         // direct send
 gobj_publish_event(gobj, event, kw)           // publish to subscribers
-gobj_find_subscriber_refusing_event(gobj, event) // the first subscriber that does not take it in its state, or null
+gobj_find_subscriber_refusing_event(gobj, event) // the first subscriber that does not take it, or null if one takes it
 gobj_post_event(gobj, event, kw, src)         // post (deferred)
 
 // Subscriptions
@@ -1177,7 +1177,7 @@ const event_types = [
 ];
 ```
 
-And it is dropped if a subscriber of the link does not take the event in its current state: the link says it with a WARNING, at most one each 10 seconds, and the session stays (after 7.36.0. Before, each message was an *"Event NOT DEFINED in state"* of that subscriber). `gobj_find_subscriber_refusing_event()` finds that subscriber.
+And it is dropped if no subscriber of the link takes the event in its current state: the link says it with a WARNING, at most one each 10 seconds, and the session stays (after 7.36.0. Before, each message was an *"Event NOT DEFINED in state"* of the subscriber). `gobj_find_subscriber_refusing_event()` finds the subscriber that refuses it.
 
 What the server gets wrong is a WARNING, never an ERROR. Before the session only `EV_IDENTITY_CARD_ACK` is taken; a `dst_role` or `dst_yuno` that is not this yuno's closes the channel too (an empty one is legal: anybody's), as the C transport does; an event that the named service does not take as public is dropped (7.26.24). A channel closed for a fault of the server is closed with **4002**, not 1000 (a browser may send only 1000 or 3000-4999, so 1002 cannot be used), so `EV_ON_CLOSE` says the session was cut (7.26.25).
 

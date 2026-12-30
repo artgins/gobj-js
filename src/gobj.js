@@ -6394,9 +6394,10 @@ function gobj_publish_event(
  *  The first subscriber that a publication of `event` by `publisher` would
  *  reach and that does not take the event in its current state (no action
  *  for it there, no mt_inject_event): gobj_send_event() would answer it
- *  "Event NOT DEFINED in state". null when every one takes it, or when it
- *  cannot be told before publishing (a hook of the publisher that decides
- *  the publication; a subscription with a __filter__ is not judged).
+ *  "Event NOT DEFINED in state". null when no one refuses it, and when
+ *  another subscriber takes it: that one is not to lose its event. null also
+ *  when it cannot be told before publishing (a hook of the publisher that
+ *  decides the publication, a subscription with a __filter__).
  *
  *  For a gclass that publishes again what a PEER sent (C_IEVENT_CLI): an
  *  event of a peer that the yuno does not take now is the peer's fault, to
@@ -6420,6 +6421,7 @@ function gobj_find_subscriber_refusing_event(publisher, event)
         return null;
     }
 
+    let refusing = null;
     for(const subs of publisher.dl_subscriptions) {
         const subscriber = subs.subscriber;
         if(!subscriber || gobj_is_destroying(subscriber)) {
@@ -6429,7 +6431,7 @@ function gobj_find_subscriber_refusing_event(publisher, event)
             continue;
         }
         if(json_size(subs.__filter__) > 0) {
-            continue;
+            return null;    // it can be for this one
         }
 
         const ev_ = gobj_event_type(subscriber, event, true);
@@ -6444,15 +6446,17 @@ function gobj_find_subscriber_refusing_event(publisher, event)
             continue;   // gobj_send_event() says it
         }
         if(_find_event_action(subscriber.current_state, event_name)) {
-            continue;
+            return null;
         }
         if(subscriber.gclass.gmt.mt_inject_event) {
-            continue;
+            return null;
         }
-        return subscriber;
+        if(!refusing) {
+            refusing = subscriber;
+        }
     }
 
-    return null;
+    return refusing;
 }
 
 /************************************************************

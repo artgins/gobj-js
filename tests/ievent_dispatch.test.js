@@ -50,6 +50,7 @@ import {
     gobj_start,
     gobj_destroy,
     gobj_subscribe_event,
+    gobj_unsubscribe_event,
     gobj_send_event,
     gobj_change_state,
     gobj_current_state,
@@ -271,6 +272,36 @@ describe("an inter-event that names no destination", () => {
         const other = gobj_create_pure_child("t_takes_filtered", C_ADDRESSEE, {}, ievent);
         gobj_change_state(gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT), "ST_BUSY");
         gobj_subscribe_event(ievent, REMOTE_EVENT, {__filter__: {id: "none"}}, other);
-        expect(gobj_find_subscriber_refusing_event(ievent, REMOTE_EVENT)).not.toBe(other);
+        expect(gobj_find_subscriber_refusing_event(ievent, REMOTE_EVENT)).toBe(null);
+    });
+
+    test("two that refuse it: the first one; one that takes it, in any order: none", () => {
+        const ievent = make_transport("t_two");
+        const refuser = gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT);
+        const refuser2 = gobj_create_pure_child("t_two_refuser2", C_LISTENER, {}, ievent);
+        gobj_subscribe_event(ievent, OTHER_EVENT, {}, refuser2);
+        expect(gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT)).toBe(refuser);
+
+        const taker = gobj_create_pure_child("t_two_taker", C_ADDRESSEE, {}, ievent);
+        gobj_subscribe_event(ievent, OTHER_EVENT, {}, taker);
+        expect(gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT)).toBe(null);
+
+        gobj_unsubscribe_event(ievent, null, {}, refuser);
+        gobj_subscribe_event(ievent, null, {}, refuser);
+        expect(gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT)).toBe(null);
+    });
+
+    test("the one that takes the event gets it, beside one that does not", () => {
+        const ievent = make_transport("t_beside");
+        const refuser = gobj_find_subscriber_refusing_event(ievent, OTHER_EVENT);
+        gobj_change_state(refuser, "ST_BUSY");
+        const taker = gobj_create_pure_child("t_beside_taker", C_ADDRESSEE, {}, ievent);
+        gobj_subscribe_event(ievent, REMOTE_EVENT, {}, taker);
+
+        deliver(ievent, "");
+        expect(seen.addressed).toBe(1);
+        expect(refusals()).toEqual([]);
+        /*  The one that does not take it says it, as with an event of the yuno  */
+        expect(logged.filter(l => /NOT DEFINED/.test(l)).length).toBeGreaterThan(0);
     });
 });
