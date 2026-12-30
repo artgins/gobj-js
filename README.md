@@ -925,6 +925,7 @@ gobj_set_gobj_no_trace(noisy, "machine", true)   // veto, by the SOURCE gobj
 gobj_global_trace_level()                  // the mask in force
 gobj_trace_level(gobj)                     // global | gclass | gobj, combined
 gobj_repr_global_trace_levels()            // [{name, bit, description, set}]
+gobj_repr_gclass_trace_levels()            // [{gclass, trace_levels: {name: description}}]
 gobj_set_deep_trace(1)                     // everything, everywhere
 gobj_set_trace_machine_format(1)           // 1 = simpler (DEFAULT), 0 = legacy
 ```
@@ -1009,11 +1010,22 @@ mount-time language for the life of the view. Tag the DOM instead:
 | `data-i18n-title` | the `title` attribute (hover tooltip) |
 | `data-i18n-aria-label` | the `aria-label` (assistive-tech name) |
 | `data-i18n-placeholder` | the `placeholder` of an input/textarea |
+| `data-i18n-count` | nothing by itself: the number of a counted word, for the keys above |
 
 The three attribute variants exist because `data-i18n` walks **text nodes**,
 which cannot reach an attribute. Anything a third-party **widget** draws is
 reachable by none of them — re-render it from the language-change handler
 instead.
+
+A **counted word** ("1 file", "3 files") carries its number beside its key.
+With the key alone, `t()` gives the plural, also for one:
+
+```javascript
+["span", {i18n: "files", "data-i18n-count": n}, t("files", {count: n})]
+```
+
+If the number changes, write the attribute again together with the text.
+`data-i18n-count` needs gobj-js after 7.36.0.
 
 **A missing key is invisible**: i18next answers an unknown key with the key
 itself, so it renders as lower-case English and never changes language. Do not

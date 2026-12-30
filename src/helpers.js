@@ -5660,6 +5660,22 @@ function refresh_language(element, t)
         return out;
     };
 
+    /*  A counted word ("1 file", "3 files") carries its number beside its
+     *  key, `data-i18n-count="3"`: with the key alone t() answers the
+     *  plural, over the singular that was there.  The number serves every
+     *  key of the element, its text and its attributes.  */
+    const translate = (elem, key) => {
+        let count = elem.getAttribute('data-i18n-count');
+        if(count === null) {
+            return t(key);
+        }
+        if(count.trim() === "" || !Number.isFinite(Number(count))) {
+            log_error(`data-i18n-count is not a number: key '${key}', count '${count}'`);
+            return t(key);
+        }
+        return t(key, {count: Number(count)});
+    };
+
     matching('[data-i18n]').forEach(function(elem) {
         let value = elem.getAttribute('data-i18n');
         for(let node of elem.childNodes) {
@@ -5667,7 +5683,7 @@ function refresh_language(element, t)
                 if(!value) {
                     value = node.nodeValue;
                 }
-                node.nodeValue = t(value);
+                node.nodeValue = translate(elem, value);
                 break; // Stop after updating the first text node
             }
         }
@@ -5681,7 +5697,7 @@ function refresh_language(element, t)
     matching('[data-i18n-title]').forEach(function(elem) {
         let value = elem.getAttribute('data-i18n-title');
         if(value) {
-            elem.setAttribute('title', t(value));
+            elem.setAttribute('title', translate(elem, value));
         }
     });
 
@@ -5693,7 +5709,7 @@ function refresh_language(element, t)
     matching('[data-i18n-aria-label]').forEach(function(elem) {
         let value = elem.getAttribute('data-i18n-aria-label');
         if(value) {
-            elem.setAttribute('aria-label', t(value));
+            elem.setAttribute('aria-label', translate(elem, value));
         }
     });
 
@@ -5704,7 +5720,7 @@ function refresh_language(element, t)
     matching('[data-i18n-placeholder]').forEach(function(elem) {
         let value = elem.getAttribute('data-i18n-placeholder');
         if(value) {
-            elem.setAttribute('placeholder', t(value));
+            elem.setAttribute('placeholder', translate(elem, value));
         }
     });
 }

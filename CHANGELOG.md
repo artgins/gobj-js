@@ -9,6 +9,15 @@ about which SDK it was built against.
 
 ## Unreleased
 
+- **`refresh_language()`: a counted word changes language.** The attribute
+  `data-i18n-count` carries the number beside the key, and the function gives it
+  to `t()` as `{count: n}`: "1 file" becomes "1 fichero" and not "1 ficheros".
+  Before, a counted word could have no key, and only a new render changed its
+  language. Test: `tests/refresh_language.test.js`.
+- **`gobj_repr_gclass_trace_levels(gclass_name)`**, as in C: the levels that a
+  gclass has of its own, with their descriptions. With no name, it gives those of
+  every registered gclass. The developer window of gobj-ui makes its buttons from
+  it. Test: `tests/trace_levels.test.js`.
 - **`C_IEVENT_CLI`: a subscription that the server refuses is told.** The link
   has too many subscriptions, it is too big, the user has no permission, or the
   service does not publish that event: the server now says it with

@@ -873,6 +873,37 @@ function gobj_repr_global_trace_levels()
     }));
 }
 
+/*
+ *  The gclass's own levels, as the C kernel gives them: [{gclass,
+ *  trace_levels: {name: description}}], of one gclass or, with no name, of
+ *  every registered one.  One that is not registered gives an empty list.
+ */
+function gobj_repr_gclass_trace_levels(gclass_name)
+{
+    let gclasses = [];
+    if(!empty_string(gclass_name)) {
+        let gclass = gclass_find_by_name(gclass_name);
+        if(gclass) {
+            gclasses.push(gclass);
+        }
+    } else {
+        gclasses = Object.values(_gclass_register);
+    }
+
+    return gclasses.map((gclass) => {
+        let trace_levels = {};
+        if(Array.isArray(gclass.s_user_trace_level)) {
+            for(let i = 0; i < gclass.s_user_trace_level.length && i < 16; i++) {
+                if(gclass.s_user_trace_level[i]) {
+                    let [name, description] = gclass.s_user_trace_level[i];
+                    trace_levels[name] = description || "";
+                }
+            }
+        }
+        return {gclass: gclass.gclass_name, trace_levels: trace_levels};
+    });
+}
+
 /************************************************************
  *      Start up
  ************************************************************/
@@ -6645,6 +6676,7 @@ export {
     gobj_trace_level,
     gobj_trace_no_level,
     gobj_repr_global_trace_levels,
+    gobj_repr_gclass_trace_levels,
     gobj_set_trace_machine_format,
     gobj_trace_machine_format,
     gobj_full_name,

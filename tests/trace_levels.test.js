@@ -34,6 +34,7 @@ import {
     gobj_global_trace_no_level,
     gobj_get_gclass_trace_level2,
     gobj_get_gclass_trace_no_level,
+    gobj_repr_gclass_trace_levels,
     trace_level_t,
 } from "../src/index.js";
 
@@ -90,6 +91,28 @@ describe("restoring at start up", () => {
 
     test("a scope never saved keeps main()'s default", () => {
         expect(gobj_get_gclass_trace_no_level("C_TIMER")).toEqual(["machine"]);
+    });
+});
+
+describe("the levels that a gclass has of its own", () => {
+    test("of one gclass, with their descriptions", () => {
+        expect(gobj_repr_gclass_trace_levels("C_IEVENT_CLI")).toEqual([
+            {gclass: "C_IEVENT_CLI", trace_levels: {
+                "ievents": "Trace inter-events with metadata of kw",
+                "ievents2": "Trace inter-events with full kw",
+                "identity-card": "Trace identity_card messages"
+            }}
+        ]);
+    });
+
+    test("of every registered gclass, one with none included", () => {
+        const all = gobj_repr_gclass_trace_levels();
+        expect(all.map((g) => g.gclass).sort()).toEqual(["C_IEVENT_CLI", "C_TIMER", "C_YUNO"]);
+        expect(all.find((g) => g.gclass === "C_TIMER").trace_levels).toEqual({});
+    });
+
+    test("of a gclass that is not registered: nothing", () => {
+        expect(gobj_repr_gclass_trace_levels("C_NOT_HERE")).toEqual([]);
     });
 });
 
