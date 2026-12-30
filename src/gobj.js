@@ -3864,28 +3864,6 @@ function rc_walk_by_tree(
 /************************************************************
  *
  ************************************************************/
-function its_me(gobj, shortname)
-{
-    let n = shortname.split("^");
-    let gobj_name_ =null;
-    let gclass_name_ = null;
-    if(n.length === 2) {
-        gclass_name_ = n[0];
-        gobj_name_ = n[1];
-        if(gclass_name_ !== gobj_gclass_name(gobj)) {
-            return false;
-        }
-    } else if(n.length === 1) {
-        gobj_name_ = n[0];
-    } else {
-        return false;
-    }
-    return gobj_name_ === gobj_name(gobj);
-}
-
-/************************************************************
- *
- ************************************************************/
 function gobj_find_gobj(gobj, path)
 {
     if(empty_string(path)) {
@@ -4037,50 +4015,41 @@ function gobj_match_children_tree(gobj, jn_filter)
 }
 
 /***************************************************************************
- *  Return the object searched by path.
- *  The separator of tree's gobj must be '`'
+ *  Return the object searched by path, as in C. The separator of tree's
+ *  gobj is '`', and a segment is "name" or "gclass^name". The first one can
+ *  be `gobj` itself; the others are always children.
  ***************************************************************************/
 function gobj_search_path(gobj, path)
 {
-    if(!path) {
+    if(empty_string(path) || !gobj) {
         return null;
-    }
-    /*
-     *  Get node and compare with this
-     */
-    let p = path.split("`");
-    let shortname = p[0];
-    if(!its_me(gobj, shortname)) {
-        return null;
-    }
-    if(p.length===1) {
-        // No more nodes
-        return gobj;
     }
 
-    /*
-     *  Get next node and compare with children
-     */
-    let n = p[1];
-    let nn = n.split("^");
-    let filter = {};
-    if(nn.length === 1) {
-        filter.__gobj_name__ = nn;
-    } else {
-        filter.__gclass_name__ = nn[0];
-        filter.__gobj_name__ = nn[1];
-    }
+    let found = null;
+    const segments = path.split("`").filter((segment) => segment.length > 0);
+    for(let i=0; i < segments.length; i++) {
+        const segment = segments[i];
+        const at = segment.indexOf("^");
+        const gclass_name = at < 0 ? null : segment.slice(0, at);
+        const name = segment.slice(at + 1);
 
-    /*
-     *  Search in children
-     */
-    let child = gobj_find_child(gobj, filter);
-    if(!child) {
-        return null;
+        if(i === 0 && name === gobj_name(gobj) &&
+                (gclass_name === null || gclass_name === gobj_gclass_name(gobj))) {
+            found = gobj;
+            continue;
+        }
+
+        const filter = {__gobj_name__: name};
+        if(gclass_name !== null) {
+            filter.__gclass_name__ = gclass_name;
+        }
+        found = gobj_find_child(gobj, filter);
+        if(!found) {
+            return null;
+        }
+        gobj = found;
     }
-    p.splice(0, 1);
-    p = p.join("`");
-    return gobj_search_path(child, p);
+    return found;
 }
 
 /***************************************************************************

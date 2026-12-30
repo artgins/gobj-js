@@ -9,6 +9,11 @@ about which SDK it was built against.
 
 ## Unreleased
 
+- **`gobj_search_path()` and `gobj_find_gobj()` find a gobj as in C.** The first
+  segment of the path had to be the gobj where the search begins, and a segment
+  with no gclass (``main`content``) never found its gobj, except as the first
+  one. Now the first segment can be that gobj or a child of it. Test:
+  `tests/search_path.test.js`.
 - **`refresh_language()`: a counted word changes language.** The attribute
   `data-i18n-count` carries the number beside the key, and the function gives it
   to `t()` as `{count: n}`: "1 file" becomes "1 fichero" and not "1 ficheros".
