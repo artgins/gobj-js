@@ -7,6 +7,15 @@ life between SDK releases. Rule set on 2026-08-28; before it the line had
 drifted to 7.13.x while the SDK was at 7.16.2, which told a consumer nothing
 about which SDK it was built against.
 
+## Unreleased
+
+- **`C_IEVENT_CLI`: a subscription to the events of the link itself stays in the
+  yuno.** A subscription to all the events (`null`) was refused when the session
+  was open: `gobj_subscribe_event()` gave `null`, with no log. And a
+  subscription to `EV_ON_OPEN`, `EV_ON_CLOSE`, `EV_ON_OPEN_ERROR` or
+  `EV_ON_ID_NAK` went to the backend too. Now both stay in the yuno, as in the C
+  client. A subscription to an event of the backend goes to it, as before.
+
 ## 7.36.0 (2026-12-23)
 
 The key of the end user: values that only their owner reads. The number goes

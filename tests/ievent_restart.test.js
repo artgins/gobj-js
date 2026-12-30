@@ -15,6 +15,9 @@
  *      Now each socket carries its sequence number, a stale one is
  *      ignored, and mt_start() ends the old session itself.
  *
+ *      And the subscriptions that are only local: to all the events, and
+ *      to the events of the link itself.
+ *
  *          Copyright (c) 2026, ArtGins.
  *          All Rights Reserved.
  ***********************************************************************/
@@ -30,6 +33,7 @@ import {
     gobj_start,
     gobj_stop,
     gobj_subscribe_event,
+    gobj_unsubscribe_event,
     gobj_current_state,
     gobj_write_str_attr,
     register_c_yuno,
@@ -121,6 +125,59 @@ function into_session(ievent, ws)
     })});
     expect(gobj_current_state(ievent)).toBe("ST_SESSION");
 }
+
+describe("C_IEVENT_CLI and the subscriptions that are only local", () => {
+    function make_link(name)
+    {
+        const ievent = gobj_create_service(name, "C_IEVENT_CLI", {
+            remote_yuno_role:    "remote_role",
+            remote_yuno_service: "remote_service",
+            url:                 "ws://local",
+        }, yuno);
+        const listener = gobj_create_pure_child(name + "_listener", "C_PROBE_LINK_LISTENER", {}, ievent);
+        gobj_start(listener);
+        return [ievent, listener];
+    }
+
+    test("in session they stay, and nothing goes to the server", () => {
+        const [ievent, listener] = make_link("link_local1");
+        gobj_start(ievent);
+        const ws = sockets[sockets.length - 1];
+        into_session(ievent, ws);
+
+        expect(gobj_subscribe_event(ievent, null, {}, listener)).toBeTruthy();
+        expect(gobj_unsubscribe_event(ievent, null, {}, listener)).toBe(0);
+        expect(gobj_subscribe_event(ievent, "EV_ON_CLOSE", {}, listener)).toBeTruthy();
+        expect(ws.sent.map(m => m.event)).toEqual(["EV_IDENTITY_CARD"]);
+
+        /*  An event of the remote yuno still goes.  */
+        gobj_subscribe_event(ievent, "EV_OF_THE_REMOTE", {}, listener);
+        expect(ws.sent.map(m => m.event)).toEqual(["EV_IDENTITY_CARD", "EV_OF_THE_REMOTE"]);
+
+        published.length = 0;
+        gobj_stop(ievent);
+        ws.fire_close();
+        expect(published).toEqual(["EV_ON_CLOSE"]);
+    });
+
+    test("made with the link down, they do not go when it opens", () => {
+        const [ievent, listener] = make_link("link_local2");
+        expect(gobj_subscribe_event(ievent, "EV_ON_OPEN", {}, listener)).toBeTruthy();
+        expect(gobj_subscribe_event(ievent, "EV_OF_THE_REMOTE", {}, listener)).toBeTruthy();
+        published.length = 0;
+
+        gobj_start(ievent);
+        const ws = sockets[sockets.length - 1];
+        into_session(ievent, ws);
+        expect(published).toEqual(["EV_ON_OPEN"]);
+        expect(ws.sent.map(m => m.event)).toEqual(["EV_IDENTITY_CARD", "EV_OF_THE_REMOTE"]);
+
+        expect(gobj_unsubscribe_event(ievent, "EV_ON_OPEN", {}, listener)).toBe(0);
+        expect(ws.sent.length).toBe(2);
+        gobj_stop(ievent);
+        ws.fire_close();
+    });
+});
 
 describe("C_IEVENT_CLI stopped and started in the same turn", () => {
     test("ends the old session, and the new socket is the one listened to", () => {

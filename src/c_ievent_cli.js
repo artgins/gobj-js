@@ -521,8 +521,7 @@ function mt_subscription_deleted(gobj, subs)
         // avoid duplicates of subscriptions
         return 0;
     }
-    if(empty_string(subs.event)) {
-        // HACK only resend explicit subscriptions
+    if(is_local_subscription(gobj, subs.event)) {
         return 0;
     }
 
@@ -1028,13 +1027,26 @@ function iev_create_from_json(gobj, data)
 }
 
 /************************************************
+ *  A subscription that does not go to the remote yuno: to all the events,
+ *  or to an event of the link itself (EV_ON_OPEN, EV_ON_CLOSE...). Only this
+ *  gobj publishes those: one that comes from the server is refused.
+ *
+ *  Up to 7.36.0 a subscription to all the events was refused when the
+ *  session was open (gobj_subscribe_event() gave null, with no log), and not
+ *  when the link was down. And one to EV_ON_OPEN went to the server.
+ ************************************************/
+function is_local_subscription(gobj, event)
+{
+    return empty_string(event) || gobj_has_event(gobj, event, event_flag_t.EVF_OUTPUT_EVENT);
+}
+
+/************************************************
  *
  ************************************************/
 function send_remote_subscription(gobj, subs)
 {
-    if(empty_string(subs.event)) {
-        // HACK only resend explicit subscriptions
-        return -1;
+    if(is_local_subscription(gobj, subs.event)) {
+        return 0;
     }
 
     let kw = {};
