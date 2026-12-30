@@ -3900,14 +3900,16 @@ function gobj_match_gobj(gobj, jn_filter)
     let __state__ = jn_filter.__state__;
 
     /*
-     *  Check the system keys of the jn_filter used in find loop
+     *  Check the system keys of the jn_filter used in find loop. An empty
+     *  name is a name, as in C: no gclass has it, and it is the one of a gobj
+     *  created with none.
      */
-    if(__gclass_name__) {
+    if(typeof __gclass_name__ === "string") {
         if(__gclass_name__ !== gobj_gclass_name(gobj)) {
             return false;
         }
     }
-    if(__gobj_name__) {
+    if(typeof __gobj_name__ === "string") {
         if(__gobj_name__ !== gobj_name(gobj)) {
             return false;
         }

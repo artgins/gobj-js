@@ -68,6 +68,8 @@ describe("gobj_search_path", () => {
         expect(gobj_search_path(yuno, "path_yuno`main`path_yuno")).toBe(null);
         expect(gobj_search_path(yuno, "main`nobody`content")).toBe(null);
         expect(gobj_search_path(yuno, "")).toBe(null);
+        expect(gobj_search_path(yuno, `main\`${OTHER_GCLASS}^`)).toBe(null);   // it has a name
+        expect(gobj_search_path(yuno, "main`^content")).toBe(null);
         expect(gobj_search_path(null, "main")).toBe(null);
     });
 });

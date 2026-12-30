@@ -14,6 +14,11 @@ about which SDK it was built against.
   with no gclass (``main`content``) never found its gobj, except as the first
   one. Now the first segment can be that gobj or a child of it. Test:
   `tests/search_path.test.js`.
+- **An empty name in a filter is a name, as in C.** `gobj_match_gobj()` ignored
+  an empty `__gobj_name__` or `__gclass_name__`, so ``gobj_search_path(gobj,
+  "main`C_FOO^")`` gave the first child of that gclass. Now only a gobj with an
+  empty name matches it, and no gclass has an empty name. The functions that find
+  children with a filter do the same.
 - **`refresh_language()`: a counted word changes language.** The attribute
   `data-i18n-count` carries the number beside the key, and the function gives it
   to `t()` as `{count: n}`: "1 file" becomes "1 fichero" and not "1 ficheros".
