@@ -7,7 +7,7 @@ life between SDK releases. Rule set on 2026-08-28; before it the line had
 drifted to 7.13.x while the SDK was at 7.16.2, which told a consumer nothing
 about which SDK it was built against.
 
-## Unreleased
+## 7.45.0 (2026-12-31)
 
 - **`gobj_search_path()` and `gobj_find_gobj()` find a gobj as in C.** The first
   segment of the path had to be the gobj where the search begins, and a segment
@@ -36,7 +36,7 @@ about which SDK it was built against.
   service that subscribed, if it declares the event as public, so a view can say
   which data does not update. Before, the events did not come and nothing said why.
   The identity card says `takes_subscription_refusals`, and the server tells
-  only a client that says so. It needs the C kernel after 7.44.5. Test:
+  only a client that says so. It needs the C kernel 7.45.0. Test:
   `tests/ievent_subscription_refused.test.js`.
 - **`C_IEVENT_CLI`: an event of the server that no subscriber takes now is
   dropped with a WARNING.** It applies to a message that names no service. If one
