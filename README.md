@@ -892,6 +892,9 @@ set_console_log_enabled(enabled)          // default: true (unchanged behaviour)
 // ...and a per-LINE say over them, on top of that switch (7.13.6)
 set_console_log_filter(fn)                // fn(level, msg) -> true to print
 set_console_log_filter(null)              // default: everything prints
+
+// Forget the lines kept, and clear the console if a json went to it (7.45.1)
+clear_log_history()                       // where the session of an app with private data ends
 ```
 
 **Three independent output paths.** `set_console_log_enabled(false)` silences

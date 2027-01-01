@@ -7,6 +7,15 @@ life between SDK releases. Rule set on 2026-08-28; before it the line had
 drifted to 7.13.x while the SDK was at 7.16.2, which told a consumer nothing
 about which SDK it was built against.
 
+## 7.45.1 (2027-01-02)
+
+- **`clear_log_history()`: an app with private data forgets its log.** The log keeps
+  its last 600 lines for a sink that comes later (`set_log_callback()`), and the console of
+  the browser keeps what was written to it. With a trace on, both have the kw of the
+  events, and they stayed after a logout. An app calls this function when the session ends. It
+  clears the console only when a json was written to it, so the lines of text stay in the other
+  cases. Test: `tests/clear_log_history.test.js`.
+
 ## 7.45.0 (2026-12-31)
 
 - **`gobj_search_path()` and `gobj_find_gobj()` find a gobj as in C.** The first

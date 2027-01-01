@@ -102,6 +102,29 @@ function set_log_callback(fn)
     __log_callback__ = fn;
 }
 
+/*  A json was written to the console: clear_log_history().  */
+let __console_has_json__ = false;
+
+/************************************************************
+ *  Forget what the log kept: the lines for a sink that comes later, and
+ *  the console of the browser when a json was written to it. A trace of
+ *  the events or of the traffic writes their kw, with the data of the
+ *  user. An app whose data is private calls it when the session ends:
+ *  the lines live as long as the page, and the next user of the page
+ *  would find them.
+ *
+ *  A console with lines of text only is left as it is: they say why a
+ *  session ended.
+ ************************************************************/
+function clear_log_history()
+{
+    __log_backlog__.length = 0;
+    if(__console_has_json__) {
+        __console_has_json__ = false;
+        call_log_function(_console.clear);
+    }
+}
+
 /*  Master switch for the DIRECT browser-console writes of the log helpers
  *  (log_error/log_warning/log_info/log_debug, trace_msg, trace_json).
  *  Default on: the framework logs to the console as it always has. A GUI dev
@@ -427,6 +450,7 @@ function trace_json(jn, msg)
         if(msg) {
             call_log_function(_console.warn, "=====> " + log_string(msg));
         }
+        __console_has_json__ = true;
         call_log_function(_console.dir, jn);
     }
     /*  Also mirror it to the log sink (e.g. the dev monitor) so the payload
@@ -6546,6 +6570,7 @@ export {
 
     set_remote_log_functions,
     set_log_callback,
+    clear_log_history,
     set_console_log_enabled,
     set_console_log_filter,
     log_error,
